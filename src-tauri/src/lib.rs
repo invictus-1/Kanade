@@ -2,6 +2,7 @@
 
 mod library;
 mod midi_input;
+mod update;
 mod watch;
 
 use kanade_engine::{midi, Command, Engine, Hand, Practice, Song};
@@ -484,7 +485,10 @@ pub fn run() {
             panic,
             status,
             audio_info,
-            startup
+            startup,
+            update::check_update,
+            update::install_update,
+            update::open_release_page
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kanade");

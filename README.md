@@ -14,7 +14,7 @@ Download **Kanade Setup** from the [latest release](https://github.com/invictus-
 - `Kanade.Setup.<version>.exe`: small; downloads the pianos (about 1.5 GB) during the install.
 - `Kanade.Setup.<version>.Offline.exe`: everything in one file.
 
-It installs for your account only (no administrator prompt) and adds an uninstaller to Apps & features. Windows may warn that the installer is unrecognised because it isn't signed yet: choose **More info**, then **Run anyway**.
+It installs for your account only (no administrator prompt) and adds an uninstaller to Apps & features. Kanade checks for new versions once a day; **Settings → Updates** installs one in a click, keeping your pianos, songs and progress. Windows may warn that the installer is unrecognised because it isn't signed yet: choose **More info**, then **Run anyway**.
 
 ## Build
 

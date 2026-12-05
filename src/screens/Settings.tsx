@@ -1,16 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { K } from "../ds";
-import { inTauri, type AudioInfo, type FolderSuggestion, type Library, type MidiDevices } from "../engine";
-import { THEMES, type Intensity, type KeyEffect, type Settings } from "../store";
+import { engine, inTauri, type AudioInfo, type FolderSuggestion, type Library, type MidiDevices, type UpdateInfo, type UpdateProgress } from "../engine";
+import { store, stored, THEMES, type Intensity, type KeyEffect, type Settings } from "../store";
 import type { PianoState } from "../App";
 
-export type Section = "library" | "sound" | "appearance" | "playback" | "about";
-const SECTIONS: { id: Section; label: string; icon: "folder" | "headphones" | "palette" | "keys" | "info" }[] = [
+export type Section = "library" | "sound" | "appearance" | "playback" | "updates" | "about";
+const SECTIONS: { id: Section; label: string; icon: "folder" | "headphones" | "palette" | "keys" | "import" | "info" }[] = [
   { id: "library", label: "Library", icon: "folder" },
   { id: "sound", label: "Sound", icon: "headphones" },
   { id: "appearance", label: "Appearance", icon: "palette" },
   { id: "playback", label: "Playback", icon: "keys" },
+  { id: "updates", label: "Updates", icon: "import" },
   { id: "about", label: "About", icon: "info" },
 ];
 
@@ -29,9 +30,12 @@ interface Props {
   onMidi: (preferred: string | null, enabled: boolean) => void;
   onRescan: () => void;
   onBack: () => void;
+  /** The last look at GitHub, shared with the startup check. */
+  updateInfo: UpdateInfo | null;
+  onUpdateInfo: (u: UpdateInfo) => void;
 }
 
-export function SettingsScreen({ active, section, onSection, settings, update, piano, audio, library, scanning, suggestions, midi, onMidi, onRescan, onBack }: Props) {
+export function SettingsScreen({ active, section, onSection, settings, update, piano, audio, library, scanning, suggestions, midi, onMidi, onRescan, onBack, updateInfo, onUpdateInfo }: Props) {
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
@@ -69,6 +73,7 @@ export function SettingsScreen({ active, section, onSection, settings, update, p
             {section === "sound" && <SoundSection settings={settings} update={update} piano={piano} audio={audio} midi={midi} onMidi={onMidi} />}
             {section === "appearance" && <AppearanceSection settings={settings} update={update} />}
             {section === "playback" && <PlaybackSection settings={settings} update={update} />}
+            {section === "updates" && <UpdatesSection settings={settings} update={update} updateInfo={updateInfo} onUpdateInfo={onUpdateInfo} />}
             {section === "about" && <AboutSection piano={piano} />}
           </div>
         </div>
@@ -290,6 +295,119 @@ function PlaybackSection({ settings, update }: Pick<Props, "settings" | "update"
   );
 }
 
+const MB = (n: number) => (n / 1e6).toFixed(n < 10e6 ? 1 : 0);
+
+function ago(ms: number) {
+  const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 1) return "just now";
+  if (m < 60) return `${m} min ago`;
+  const h = Math.round(m / 60);
+  return h < 24 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+}
+
+/** `**bold**` and `code` inside a line of release notes. */
+function inline(text: string) {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/).map((part, i) =>
+    part.startsWith("**") && part.endsWith("**") ? <b key={i}>{part.slice(2, -2)}</b> : part.startsWith("`") && part.endsWith("`") ? <code key={i}>{part.slice(1, -1)}</code> : part,
+  );
+}
+
+/** The release notes: paragraphs and bullet lists. The download instructions written
+ *  for the GitHub page are left out; here the button does that. */
+function ReleaseNotes({ text }: { text: string }) {
+  const blocks = text.replace(/\r\n/g, "\n").split(/\n{2,}/).map((b) => b.trim()).filter((b) => b && !/^\*\*Download|isn't signed yet/.test(b));
+  return (
+    <div className="upd-notes">
+      {blocks.map((b, i) => {
+        const lines = b.split("\n");
+        if (lines.every((l) => /^[-*] /.test(l))) return <ul key={i}>{lines.map((l, j) => <li key={j}>{inline(l.slice(2))}</li>)}</ul>;
+        return <p key={i}>{inline(b.replace(/^#+\s*/, "").replace(/\n/g, " "))}</p>;
+      })}
+    </div>
+  );
+}
+
+function UpdatesSection({ settings, update, updateInfo, onUpdateInfo }: Pick<Props, "settings" | "update" | "updateInfo" | "onUpdateInfo">) {
+  const [phase, setPhase] = useState<"idle" | "checking" | "downloading" | "starting">("idle");
+  const [error, setError] = useState<string | null>(null);
+  const [got, setGot] = useState<UpdateProgress | null>(null);
+  const [checkedAt, setCheckedAt] = useState(() => stored<number>("updateCheckedAt", 0));
+  const check = useCallback(async () => {
+    setPhase("checking");
+    setError(null);
+    try {
+      onUpdateInfo(await engine.checkUpdate());
+      const now = Date.now();
+      store("updateCheckedAt", now);
+      setCheckedAt(now);
+    } catch (e) {
+      setError(String(e));
+    }
+    setPhase("idle");
+  }, [onUpdateInfo]);
+  // Look as the page opens, unless Kanade looked in the last few minutes.
+  useEffect(() => {
+    if (!updateInfo || Date.now() - checkedAt > 5 * 60e3) void check();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => engine.on<UpdateProgress>("update-progress", setGot), []);
+
+  const install = async () => {
+    setError(null);
+    setGot(null);
+    setPhase("downloading");
+    try {
+      await engine.installUpdate();
+      setPhase("starting");
+    } catch (e) {
+      setError(String(e));
+      setPhase("idle");
+    }
+  };
+
+  const u = updateInfo;
+  const busy = phase !== "idle";
+  const status = phase === "checking" ? "Looking on GitHub…" : !u ? (error ? "Couldn't check just now." : " ") : u.newer ? `Version ${u.latest} is available.` : "You have the latest version.";
+  const pct = got && got.total ? got.done / got.total : 0;
+  return (
+    <>
+      <Group title="Updates" intro="New versions of Kanade are published on GitHub. Updating downloads the small installer, which keeps your pianos, songs, settings and progress, and opens Kanade again when it's done.">
+        <div className="upd-status">
+          <div className="upd-current">
+            <div className="upd-version">Kanade {u?.current ?? __APP_VERSION__}</div>
+            <div className="kd-muted" aria-live="polite">{status}{checkedAt && phase !== "checking" ? <span className="kd-faint"> · checked {ago(checkedAt)}</span> : null}</div>
+          </div>
+          <K.Button variant="secondary" size="sm" onClick={check} disabled={busy}>{phase === "checking" ? "Checking…" : "Check for updates"}</K.Button>
+        </div>
+        {error ? <p className="upd-error" role="alert">{error}</p> : null}
+      </Group>
+      {u?.newer ? (
+        <Group title={`What's new in ${u.latest}`} intro={`${u.published ? `Released ${new Date(u.published).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })} · ` : ""}${MB(u.size)} MB to download`}>
+          <ReleaseNotes text={u.notes} />
+          {phase === "downloading" || phase === "starting" ? (
+            <div className="upd-progress">
+              <div className="upd-bar" role="progressbar" aria-valuenow={Math.round(pct * 100)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${(phase === "starting" ? 1 : pct) * 100}%` }} /></div>
+              <div className="kd-muted">
+                {phase === "starting" ? "Starting the installer. Kanade will close and open again in a moment." : got ? `Downloading ${MB(got.done)} of ${MB(got.total)} MB…` : "Connecting to GitHub…"}
+              </div>
+            </div>
+          ) : (
+            <div className="set-row-actions">
+              <K.Button variant="primary" icon="import" onClick={install} disabled={busy}>Update to {u.latest}</K.Button>
+              <K.Button variant="ghost" size="sm" onClick={() => engine.openReleasePage(u.page).catch((e) => setError(String(e)))}>View on GitHub</K.Button>
+            </div>
+          )}
+        </Group>
+      ) : null}
+      <Group title="Automatic check">
+        <div className="set-toggles">
+          <K.Toggle label="Check for updates when Kanade starts" description="At most once a day. Kanade only lets you know; nothing is installed until you choose to update." checked={settings.checkUpdates} onChange={(v: boolean) => update({ checkUpdates: v })} />
+        </div>
+      </Group>
+    </>
+  );
+}
+
 function AboutSection({ piano }: { piano: PianoState }) {
   return (
     <>
@@ -297,7 +415,7 @@ function AboutSection({ piano }: { piano: PianoState }) {
         <span className="home-mark" aria-hidden>奏</span>
         <div>
           <div className="about-name">Kanade</div>
-          <div className="kd-muted kd-mono">Version 0.1</div>
+          <div className="kd-muted kd-mono">Version {__APP_VERSION__}</div>
         </div>
       </div>
       <Group title="Credits" intro="Kanade stands on generous open work.">

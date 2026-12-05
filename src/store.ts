@@ -48,13 +48,15 @@ export interface Settings {
   hands: Hands;
   /** Wait for the player at each chord. */
   wait: boolean;
+  /** Look for a newer release on GitHub when Kanade starts (at most once a day). */
+  checkUpdates: boolean;
 }
 
 export type Hands = "none" | "left" | "right" | "both";
 
 export const DEFAULTS: Settings = {
   theme: "noir", piano: "accurate-salamander", volume: 80, folders: [], effects: true, effect: "bloom", intensity: "normal",
-  labels: true, fullKeyboard: true, leadIn: 2, window: 3.2, hands: "none", wait: true,
+  labels: true, fullKeyboard: true, leadIn: 2, window: 3.2, hands: "none", wait: true, checkUpdates: true,
 };
 
 export function loadSettings(): Settings {

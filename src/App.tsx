@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { K } from "./ds";
-import { engine, inTauri, type AudioInfo, type FolderSuggestion, type Instrument, type Library as LibraryData, type MidiDevices, type Song } from "./engine";
-import { loadSettings, NEW_PROGRESS, store, useStored, type ProgressMap, type Recent, type Settings, type SongProgress } from "./store";
+import { engine, inTauri, type UpdateInfo, type AudioInfo, type FolderSuggestion, type Instrument, type Library as LibraryData, type MidiDevices, type Song } from "./engine";
+import { loadSettings, NEW_PROGRESS, store, stored, useStored, type ProgressMap, type Recent, type Settings, type SongProgress } from "./store";
 import { Home } from "./screens/Home";
 import { Library, LIBRARY_VIEW, type LibraryView } from "./screens/Library";
 import { SettingsScreen, type Section } from "./screens/Settings";
@@ -14,7 +14,7 @@ export type Screen = "home" | "library" | "settings" | "player";
 const DEPTH: Record<Screen, number> = { home: 0, library: 1, settings: 1, player: 2 };
 const EXIT_MS = 420;
 
-export interface ToastMsg { id: number; tone: "info" | "good" | "warn" | "miss"; title: string; message?: string }
+export interface ToastMsg { id: number; tone: "info" | "good" | "warn" | "miss"; title: string; message?: string; action?: string; onAction?: () => void }
 export type Toast = (t: Omit<ToastMsg, "id">, ms?: number) => void;
 
 export interface PianoState {
@@ -76,6 +76,27 @@ export default function App() {
     const id = ++toastId.current;
     setToasts((list) => [...list.slice(-2), { ...t, id }]);
     setTimeout(() => setToasts((list) => list.filter((x) => x.id !== id)), ms);
+  }, []);
+
+  // ---------- updates ----------
+  // Once a day, a quiet look at GitHub for a newer release.
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const openSettingsRef = useRef(openSettings);
+  openSettingsRef.current = openSettings;
+  useEffect(() => {
+    if (!settings.checkUpdates || Date.now() - stored<number>("updateCheckedAt", 0) < 20 * 3600e3) return;
+    const t = setTimeout(() => {
+      engine.checkUpdate().then((u) => {
+        store("updateCheckedAt", Date.now());
+        setUpdateInfo(u);
+        if (u.newer) {
+          toast({ tone: "info", title: `Kanade ${u.latest} is available`, message: `You have ${u.current}. Updating keeps your pianos, songs and progress.`, action: "See what's new", onAction: () => openSettingsRef.current("updates") }, 15000);
+        }
+      }).catch(() => {});
+    }, 4000);
+    return () => clearTimeout(t);
+    // Only at startup.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // ---------- theme ----------
@@ -302,6 +323,7 @@ export default function App() {
           <SettingsScreen
             active={active} section={settingsSection} onSection={setSettingsSection} settings={settings} update={update}
             piano={piano} audio={audio} library={library} scanning={scanning} suggestions={suggestions} midi={midi} onMidi={chooseMidi}
+            updateInfo={updateInfo} onUpdateInfo={setUpdateInfo}
             onRescan={() => scan(true)} onBack={back}
           />
         );
@@ -333,7 +355,7 @@ export default function App() {
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id} className="toast-in">
-            <K.Toast tone={t.tone} title={t.title} message={t.message} onClose={() => setToasts((l) => l.filter((x) => x.id !== t.id))} />
+            <K.Toast tone={t.tone} title={t.title} message={t.message} action={t.action} onAction={t.onAction && (() => { t.onAction!(); setToasts((l) => l.filter((x) => x.id !== t.id)); })} onClose={() => setToasts((l) => l.filter((x) => x.id !== t.id))} />
           </div>
         ))}
       </div>

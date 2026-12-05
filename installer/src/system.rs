@@ -32,6 +32,11 @@ pub fn existing_install() -> Option<(PathBuf, String)> {
     dir.join(crate::APP_EXE).is_file().then_some((dir, version))
 }
 
+/// Whether Kanade is offered in "Open with" for MIDI files (the install's associate option).
+pub fn is_associated() -> bool {
+    RegKey::predef(HKEY_CURRENT_USER).open_subkey_with_flags(format!(r"Software\Classes\{PROG_ID}"), KEY_READ).is_ok()
+}
+
 fn quoted(p: &Path) -> String {
     format!("\"{}\"", p.display())
 }

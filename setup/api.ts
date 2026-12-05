@@ -9,12 +9,15 @@ export interface SetupInfo {
   version: string;
   hasPayload: boolean;
   test: boolean;
+  /** Started by Kanade's "Update now": update without asking, then reopen Kanade. */
+  quick: boolean;
   bytes: number;
   /** Bytes the web installer downloads (0 offline). */
   download: number;
   files: number;
   defaultDir: string;
-  existing: { dir: string; version: string } | null;
+  /** The install being updated, with the choices it was made with. */
+  existing: { dir: string; version: string; desktop: boolean; startMenu: boolean; associate: boolean } | null;
   hasUserData: boolean;
 }
 export interface Suggestion { path: string; name: string; songs: number }
@@ -102,14 +105,15 @@ function simulate(kind: "install" | "uninstall") {
 const preview: Api = {
   info: async () => ({
     mode: params.get("mode") === "uninstall" ? "uninstall" : "install",
-    version: "0.1.0",
+    version: "0.1.2",
     hasPayload: true,
     test: false,
+    quick: params.has("quick"),
     bytes: FAKE_FILES.reduce((s, f) => s + f[1], 0),
     download: web ? 1.56e9 : 0,
     files: 1408,
     defaultDir: "C:\\Users\\you\\AppData\\Local\\Programs\\Kanade",
-    existing: params.get("update") ? { dir: "C:\\Users\\you\\AppData\\Local\\Programs\\Kanade", version: "0.0.9" } : null,
+    existing: params.has("update") || params.has("quick") ? { dir: "C:\\Users\\you\\AppData\\Local\\Programs\\Kanade", version: "0.1.0", desktop: false, startMenu: true, associate: true } : null,
     hasUserData: true,
   }),
   freeSpace: async () => 212e9,

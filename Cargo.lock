@@ -1991,21 +1991,23 @@ dependencies = [
 
 [[package]]
 name = "kanade"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kanade-engine",
  "midir",
  "notify-debouncer-mini",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "ureq",
 ]
 
 [[package]]
 name = "kanade-engine"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "cpal",
@@ -2017,7 +2019,7 @@ dependencies = [
 
 [[package]]
 name = "kanade-setup"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "mslnk",
  "serde",

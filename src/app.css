@@ -282,6 +282,18 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .about-name { font: 300 48px/52px var(--font-display); }
 .credits { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--space-2); }
 .credits li { display: flex; flex-direction: column; }
+.upd-status { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); max-width: 620px; padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+.upd-version { font: 400 22px/26px var(--font-display); }
+.upd-current .kd-faint { color: var(--ink-faint); }
+.upd-error { margin: 0; max-width: 620px; color: var(--miss); font-size: 13px; }
+.upd-notes { max-width: 620px; font-size: 14px; line-height: 21px; color: var(--ink-muted); }
+.upd-notes p { margin: 0 0 var(--space-2); }
+.upd-notes ul { margin: 0 0 var(--space-2); padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.upd-notes b { color: var(--ink); font-weight: 600; }
+.upd-notes code { font: 12px var(--font-mono, ui-monospace, monospace); padding: 1px 4px; border-radius: 4px; background: var(--surface-sunken); }
+.upd-progress { display: flex; flex-direction: column; gap: var(--space-2); max-width: 620px; }
+.upd-bar { height: 6px; border-radius: var(--radius-pill); background: var(--surface-sunken); overflow: hidden; }
+.upd-bar span { display: block; height: 100%; background: var(--gold); border-radius: inherit; transition: width 120ms linear; }
 
 /* ---------- player ---------- */
 .player { display: grid; grid-template-rows: auto 1fr auto; gap: var(--space-3); padding: var(--space-3) var(--space-4) var(--space-4); box-sizing: border-box; min-height: 0; }

@@ -10,9 +10,9 @@ type Stage = "welcome" | "music" | "options" | "installing" | "ready" | "failed"
 
 const CHORD = [48, 55, 60, 64, 67, 72, 76, 79, 84];
 
-function phaseTitle(p: Progress | null, uninstalling: boolean) {
+function phaseTitle(p: Progress | null, uninstalling: boolean, quick = false) {
   if (uninstalling) return p?.phase === "finishing" ? "Tidying up…" : "Lowering the lid…";
-  if (!p) return "Getting ready…";
+  if (!p) return quick ? "Waiting for Kanade to close…" : "Getting ready…";
   if (p.phase === "finishing") return "Finishing touches…";
   if (p.phase === "download") return p.file.startsWith("instruments/accurate-salamander") ? "Fetching the concert grand…" : "Fetching the second piano…";
   if (p.file.startsWith("instruments/accurate-salamander")) return "Tuning the concert grand…";
@@ -87,6 +87,12 @@ export default function Setup() {
     api.info().then((i) => {
       setInfo(i);
       setDir(i.defaultDir);
+      // An update keeps the choices the install was made with.
+      if (i.existing) {
+        setDesktop(i.existing.desktop);
+        setStartMenu(i.existing.startMenu);
+        setAssociate(i.existing.associate);
+      }
       if (i.mode === "uninstall") setStageRaw("confirm");
       // Show the window once the first frame with content has painted.
       requestAnimationFrame(() => requestAnimationFrame(() => api.show()));
@@ -193,6 +199,23 @@ export default function Setup() {
     if (stage === "failed") go(uninstalling ? "confirm" : "options", true);
     else if (i > 0 && !busy && stage !== "ready" && stage !== "removed") go(flow[i - 1], true);
   };
+
+  // "Update now" in Kanade: update straight away, then reopen Kanade.
+  const quickStarted = useRef(false);
+  const startRef = useRef(start);
+  startRef.current = start;
+  const finishRef = useRef(finish);
+  finishRef.current = finish;
+  useEffect(() => {
+    if (!info?.quick || !dir || quickStarted.current) return;
+    quickStarted.current = true;
+    startRef.current();
+  }, [info, dir]);
+  useEffect(() => {
+    if (!info?.quick || stage !== "ready") return;
+    const t = setTimeout(() => finishRef.current(), 3200);
+    return () => clearTimeout(t);
+  }, [info, stage]);
 
   // Test runs (?auto=1) click through every step by themselves.
   const nextRef = useRef(next);
@@ -317,7 +340,7 @@ export default function Setup() {
     const files = p?.phase === "files" || p?.phase === "download";
     pane = (
       <div className="pane" key="busy">
-        <h1 className="kd-inst-title phase" key={phaseTitle(p, uninstalling)}>{phaseTitle(p, uninstalling)}</h1>
+        <h1 className="kd-inst-title phase" key={phaseTitle(p, uninstalling, info.quick)}>{phaseTitle(p, uninstalling, info.quick)}</h1>
         <div className="big-pct"><span className="kd-mono">{Math.floor(shown * 100)}</span><small>%</small></div>
         <div className="kd-inst-progress big" role="progressbar" aria-valuenow={Math.round(shown * 100)} aria-valuemin={0} aria-valuemax={100}>
           <span style={{ width: `${shown * 100}%` }} />
@@ -336,8 +359,8 @@ export default function Setup() {
       <div className="pane ready" key="ready">
         <span className="done-mark"><span className="ring" /><span className="ring r2" /><span className="kd-inst-done"><K.Icon name="check" size={30} strokeWidth={2.2} /></span></span>
         <h1 className="kd-inst-title"><Rise text={updating ? "Up to date" : "Ready to play"} delay={250} /></h1>
-        <p className="kd-inst-text">{updating ? `Kanade ${info.version} is installed.` : "Kanade is installed."} That chord was its piano, so your sound works.</p>
-        <K.Toggle label="Open Kanade now" checked={launch} onChange={setLaunch} />
+        <p className="kd-inst-text">{updating ? `Kanade ${info.version} is installed.` : "Kanade is installed."} {info.quick ? "Opening it now…" : "That chord was its piano, so your sound works."}</p>
+        {!info.quick && <K.Toggle label="Open Kanade now" checked={launch} onChange={setLaunch} />}
         <div className="actions">
           <K.Button variant="primary" size="lg" onClick={finish} autoFocus>{launch ? "Open Kanade" : "Finish"}</K.Button>
         </div>

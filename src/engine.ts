@@ -28,6 +28,9 @@ export interface MidiDevices { inputs: string[]; connected: string | null; prefe
 export interface Practice { left: boolean; right: boolean; wait: boolean }
 export interface Startup { firstRun: { theme?: string; folders?: string[] } | null; open: string | null }
 export interface AudioInfo { available: boolean; device: string; sampleRate: number; error: string | null }
+/** The latest release on GitHub; `notes` is GitHub Markdown, `size` the installer's bytes. */
+export interface UpdateInfo { current: string; latest: string; newer: boolean; title: string; notes: string; page: string; published: string; size: number }
+export interface UpdateProgress { done: number; total: number }
 
 const real = {
   instruments: () => invoke<Instrument[]>("instruments"),
@@ -59,8 +62,12 @@ const real = {
   setPractice: (p: Practice) => invoke<void>("set_practice", { ...p }),
   setLoop: (from: number | null, to: number | null) => invoke<void>("set_loop", { from, to }),
   resetScore: () => invoke<void>("reset_score"),
+  checkUpdate: () => invoke<UpdateInfo>("check_update"),
+  /** Downloads the update, starts its installer and closes Kanade (progress: "update-progress"). */
+  installUpdate: () => invoke<void>("install_update"),
+  openReleasePage: (url: string) => invoke<void>("open_release_page", { url }),
   /** Subscribes to an engine event; returns the unsubscribe function. */
-  on: <T,>(event: "midi-note" | "midi-devices" | "library-changed", cb: (payload: T) => void): (() => void) => {
+  on: <T,>(event: "midi-note" | "midi-devices" | "library-changed" | "update-progress", cb: (payload: T) => void): (() => void) => {
     const p = listen<T>(event, (e) => cb(e.payload));
     return () => void p.then((u) => u());
   },
@@ -139,6 +146,18 @@ function makePreviewEngine(): typeof real {
     on: () => () => {},
     audioInfo: async () => ({ available: true, device: "Preview (no sound)", sampleRate: 48000, error: null }),
     startup: async () => ({ firstRun: null, open: null }),
+    checkUpdate: async () => {
+      await new Promise((r) => setTimeout(r, 600));
+      return {
+        current: __APP_VERSION__, latest: "0.1.2", newer: true, title: "Kanade 0.1.2", page: "https://github.com/invictus-1/kanade/releases", published: new Date().toISOString(), size: 26.6e6,
+        notes: ["A preview of the update notes.", "", "- **Smoother:** something got faster.", "- **New:** a `feature` you'll like."].join("\n"),
+      };
+    },
+    installUpdate: async () => {
+      await new Promise((r) => setTimeout(r, 900));
+      throw new Error("Updating works in the installed app, not in the browser preview.");
+    },
+    openReleasePage: async (url) => void window.open(url, "_blank"),
   };
 }
 

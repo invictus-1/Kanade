@@ -133,6 +133,9 @@ struct Setup {
     mode: Mode,
     payload: Option<Payload>,
     test: bool,
+    /// Started by Kanade's "Update now" (`--update`): install over the existing copy
+    /// with its current choices, without asking, then reopen Kanade.
+    quick: bool,
     busy: AtomicBool,
     /// Files and folders to remove once the uninstaller has exited.
     cleanup: Mutex<Option<(Vec<PathBuf>, Vec<PathBuf>)>>,
@@ -143,6 +146,10 @@ struct Setup {
 struct Existing {
     dir: String,
     version: String,
+    /// The choices the existing install was made with, so an update keeps them.
+    desktop: bool,
+    start_menu: bool,
+    associate: bool,
 }
 
 #[derive(Serialize)]
@@ -152,6 +159,8 @@ struct SetupInfo {
     version: String,
     has_payload: bool,
     test: bool,
+    /// Update straight away (see `Setup::quick`); only when there is an install to update.
+    quick: bool,
     /// Bytes on disk once installed.
     bytes: u64,
     /// Bytes to download (0 for the offline installer).
@@ -194,7 +203,11 @@ fn setup_info(app: AppHandle, state: State<Setup>) -> SetupInfo {
         download: payload.map(Payload::download).unwrap_or(0),
         files: payload.map(|p| p.items.len()).unwrap_or(0),
         default_dir: default_dir.display().to_string(),
-        existing: existing.map(|(dir, version)| Existing { dir: dir.display().to_string(), version }),
+        quick: state.quick && state.mode == Mode::Install && existing.is_some() && payload.is_some(),
+        existing: existing.map(|(dir, version)| {
+            let manifest = read_manifest(&dir).unwrap_or_default();
+            Existing { dir: dir.display().to_string(), version, desktop: manifest.desktop.is_some(), start_menu: manifest.start_menu.is_some(), associate: system::is_associated() }
+        }),
         has_user_data: local_data(&app).join(APP_ID).is_dir(),
     }
 }
@@ -326,7 +339,14 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
             return Err(format!("There isn't enough space: Kanade needs {:.1} GB and the drive has {:.1} GB free.", needed as f64 / 1e9, free as f64 / 1e9));
         }
     }
-    check_not_running(&dir)?;
+    // An update started from Kanade waits for it to finish closing.
+    let deadline = Instant::now() + Duration::from_secs(if setup.quick { 30 } else { 0 });
+    while let Err(e) = check_not_running(&dir) {
+        if Instant::now() >= deadline {
+            return Err(e);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
     let old = read_manifest(&dir);
 
     // 1. Files.
@@ -553,6 +573,7 @@ fn main() {
         mode: if uninstalling { Mode::Uninstall } else { Mode::Install },
         payload: if uninstalling { None } else { Payload::load() },
         test: std::env::var("KANADE_SETUP_TEST").is_ok_and(|v| v == "1"),
+        quick: !uninstalling && std::env::args().any(|a| a.eq_ignore_ascii_case("--update")),
         busy: AtomicBool::new(false),
         cleanup: Mutex::new(None),
     };
