@@ -387,7 +387,7 @@ export function Player({ active, song, startAt, initialLoop, settings, update, p
   const onKeysPointer = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
-    if (e.type === "pointerdown") e.currentTarget.setPointerCapture(e.pointerId);
+    if (e.type === "pointerdown") captureSafely(e);
     if (e.type === "pointerup" || e.type === "pointercancel") {
       if (mouseKey.current != null) release(mouseKey.current);
       mouseKey.current = null;
@@ -547,7 +547,7 @@ function Seek({ duration, position, hardest, loop, loopA, scrub }: {
       aria-valuetext={`${fmtTime(position)} of ${fmtTime(duration)}`}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
-        e.currentTarget.setPointerCapture(e.pointerId);
+        captureSafely(e);
         const t = at(e);
         setDrag(t);
         scrub.begin();
@@ -584,6 +584,15 @@ function Seek({ duration, position, hardest, loop, loopA, scrub }: {
 const KEY_NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 
 /** Names on the black keys; the design system's keyboard names the white ones. */
+/** Keeps a drag going outside the element; a pointer that has already gone is fine. */
+function captureSafely(e: React.PointerEvent<HTMLElement>) {
+  try {
+    e.currentTarget.setPointerCapture(e.pointerId);
+  } catch {
+    /* nothing to capture */
+  }
+}
+
 function BlackKeyNames({ map, from, to, height, scale }: { map: ReturnType<typeof layout>; from: number; to: number; height: number; scale: number }) {
   const els = [];
   for (let m = from; m <= to; m++) {

@@ -93,6 +93,7 @@ html * { transition-property: background-color, border-color, color; transition-
 .kd-inst-progress.big > span { overflow: hidden; box-shadow: 0 0 14px color-mix(in srgb, var(--gold) 55%, transparent); transition: none; }
 .kd-inst-file { font-size: 12px; color: var(--ink-muted); min-height: 18px; }
 .kd-inst-file .kd-mono:first-child { max-width: 360px; }
+.kd-inst-file .kd-mono + .kd-mono { white-space: nowrap; flex: none; }
 
 /* Ready */
 .ready { justify-content: flex-start; }

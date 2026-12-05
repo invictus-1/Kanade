@@ -153,8 +153,10 @@ function makePreviewEngine(): typeof real {
     startup: async () => ({ firstRun: null, open: null }),
     checkUpdate: async () => {
       await new Promise((r) => setTimeout(r, 600));
+      // One patch release ahead of this copy.
+      const next = __APP_VERSION__.replace(/\d+$/, (n) => String(Number(n) + 1));
       return {
-        current: __APP_VERSION__, latest: "0.1.2", newer: true, title: "Kanade 0.1.2", page: "https://github.com/invictus-1/kanade/releases", published: new Date().toISOString(), size: 26.6e6,
+        current: __APP_VERSION__, latest: next, newer: true, title: `Kanade ${next}`, page: "https://github.com/invictus-1/kanade/releases", published: new Date().toISOString(), size: 26.6e6,
         notes: ["A preview of the update notes.", "", "- **Smoother:** something got faster.", "- **New:** a `feature` you'll like."].join("\n"),
       };
     },
