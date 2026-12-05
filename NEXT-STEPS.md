@@ -7,7 +7,9 @@
 - `target/release/kanade-inspect <folder>`: load every MIDI in a folder and report failures.
 - `python tools/check_render.py renders/probe-*.wav`: pitch, dynamics, pedal and clipping checks.
 - `python tools/make_test_midis.py`: regenerates `songs/` (probe and the Bach Prelude).
-- `pwsh tools/make-installer.ps1`: builds the release app and the setup program, then packs both pianos into `dist-installer/Kanade Setup <version>.exe` (`-PackOnly` skips the builds).
+- `pwsh tools/make-installer.ps1`: builds the release app and setup, then writes to `dist-installer/`: the web installer (`Kanade Setup <version>.exe`, ~25 MB, downloads the pianos), the offline one (`… Offline.exe`, everything inside) and the piano packs (`pianos/*.pack`). `-PackOnly` skips the builds; `-Pianos` rebuilds the packs.
+- Publishing: GitHub repo `invictus-1/kanade` (public). Piano packs live on the `pianos-1` release and are reused by every version; each app version gets its own release with both installers (`gh release create v<version> "dist-installer/Kanade Setup <version>.exe" "dist-installer/Kanade Setup <version> Offline.exe" --latest`). If the pianos change, bump `-PianoTag` so older installers keep working.
+- `KANADE_TEST_PACK=<abs path>/dist-installer/pianos/salamander.pack.json cargo test --release -p kanade-setup --bin kanade-setup download`: downloads a published pack through a forced disconnect and checks it.
 - `npm run dev:setup`: the setup screens alone in a browser (port 1431), with a simulated install. Add `?mode=uninstall`, `?update=1`, `?fail=1`, `?empty=1` or `?seconds=20` to see the other paths.
 
 ## What exists
