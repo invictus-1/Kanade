@@ -1,6 +1,6 @@
 [package]
 name = "kanade"
-version = "0.1.3"
+version = "0.1.4"
 description = "Kanade — play and listen to MIDI on a concert grand"
 edition = "2021"
 

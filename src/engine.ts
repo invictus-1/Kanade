@@ -31,6 +31,7 @@ export interface AudioInfo { available: boolean; device: string; sampleRate: num
 /** The latest release on GitHub; `notes` is GitHub Markdown, `size` the installer's bytes. */
 export interface UpdateInfo { current: string; latest: string; newer: boolean; title: string; notes: string; page: string; published: string; size: number }
 export interface UpdateProgress { done: number; total: number }
+export interface WindowPrefs { remember: boolean; fullscreen: boolean }
 
 const real = {
   instruments: () => invoke<Instrument[]>("instruments"),
@@ -66,6 +67,10 @@ const real = {
   /** Downloads the update, starts its installer and closes Kanade (progress: "update-progress"). */
   installUpdate: () => invoke<void>("install_update"),
   openReleasePage: (url: string) => invoke<void>("open_release_page", { url }),
+  windowPrefs: () => invoke<WindowPrefs>("window_prefs"),
+  setRememberWindow: (remember: boolean) => invoke<void>("set_remember_window", { remember }),
+  /** Full screen on, off, or (no argument) the other way; returns the new state. */
+  setFullscreen: (on?: boolean) => invoke<boolean>("set_fullscreen", { on: on ?? null }),
   /** Subscribes to an engine event; returns the unsubscribe function. */
   on: <T,>(event: "midi-note" | "midi-devices" | "library-changed" | "update-progress", cb: (payload: T) => void): (() => void) => {
     const p = listen<T>(event, (e) => cb(e.payload));
@@ -158,6 +163,14 @@ function makePreviewEngine(): typeof real {
       throw new Error("Updating works in the installed app, not in the browser preview.");
     },
     openReleasePage: async (url) => void window.open(url, "_blank"),
+    windowPrefs: async () => ({ remember: localStorage.getItem("kanade.previewRememberWindow") !== "false", fullscreen: !!document.fullscreenElement }),
+    setRememberWindow: async (remember) => localStorage.setItem("kanade.previewRememberWindow", String(remember)),
+    setFullscreen: async (on) => {
+      const want = on ?? !document.fullscreenElement;
+      if (want && !document.fullscreenElement) await document.documentElement.requestFullscreen().catch(() => {});
+      if (!want && document.fullscreenElement) await document.exitFullscreen().catch(() => {});
+      return want;
+    },
   };
 }
 

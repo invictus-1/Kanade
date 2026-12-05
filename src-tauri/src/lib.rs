@@ -3,6 +3,7 @@
 mod library;
 mod midi_input;
 mod update;
+mod window;
 mod watch;
 
 use kanade_engine::{midi, Command, Engine, Hand, Practice, Song};
@@ -457,9 +458,15 @@ pub fn run() {
             let state = app.state::<AppState>();
             *state.library.lock().unwrap() = library::Cache::new(file);
             *state.midi_in.lock().unwrap() = Some(midi_input::MidiIn::start(app.handle().clone(), state.engine.clone()));
+            // The window starts hidden; it's shown once its size and place are back.
+            if let Some(main) = app.get_webview_window("main") {
+                window::restore(&main);
+            }
             Ok(())
         })
+        .on_window_event(window::track)
         .manage(state)
+        .manage(window::WindowMemory::default())
         .invoke_handler(tauri::generate_handler![
             instruments,
             load_instrument,
@@ -488,8 +495,17 @@ pub fn run() {
             startup,
             update::check_update,
             update::install_update,
-            update::open_release_page
+            update::open_release_page,
+            window::window_prefs,
+            window::set_remember_window,
+            window::set_fullscreen
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Kanade");
+        .build(tauri::generate_context!())
+        .expect("error while running Kanade")
+        .run(|app, event| {
+            // Closing for an update doesn't pass through the window's close button.
+            if let tauri::RunEvent::Exit = event {
+                window::save(app);
+            }
+        });
 }

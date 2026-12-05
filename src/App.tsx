@@ -103,6 +103,16 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", settings.theme);
   }, [settings.theme]);
+  // F11: full screen on or off, from any screen (Kanade remembers it for next time).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "F11") return;
+      e.preventDefault();
+      engine.setFullscreen().catch(() => {});
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   // Note names on the keys follow the note size setting (CSS); the falling notes read it as a prop.
   useEffect(() => {
     document.documentElement.style.setProperty("--note-scale", String(settings.noteSize / 100));

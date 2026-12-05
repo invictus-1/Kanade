@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { K } from "../ds";
-import { engine, inTauri, type AudioInfo, type FolderSuggestion, type Library, type MidiDevices, type UpdateInfo, type UpdateProgress } from "../engine";
+import { engine, inTauri, type AudioInfo, type FolderSuggestion, type Library, type MidiDevices, type UpdateInfo, type UpdateProgress, type WindowPrefs } from "../engine";
 import { store, stored, THEMES, type Intensity, type KeyEffect, type Settings } from "../store";
 import type { PianoState } from "../App";
 
@@ -262,7 +262,37 @@ function AppearanceSection({ settings, update }: Pick<Props, "settings" | "updat
           <K.Keyboard low={48} high={72} pressed={{ 60: "right", 55: "left" }} height={110} effect="off" labels={settings.labels ? "all" : "c"} label="Note name preview" />
         </div>
       </Group>
+      <WindowGroup />
     </>
+  );
+}
+
+/** Full screen, and whether Kanade reopens the way it was left (kept by the app's Rust side,
+ *  which puts the window back before it's shown). */
+function WindowGroup() {
+  const [prefs, setPrefs] = useState<WindowPrefs | null>(null);
+  useEffect(() => {
+    const read = () => engine.windowPrefs().then(setPrefs).catch(() => {});
+    read();
+    // F11 or leaving full screen another way changes the window's size.
+    window.addEventListener("resize", read);
+    return () => window.removeEventListener("resize", read);
+  }, []);
+  const toggleFullscreen = async () => {
+    const on = await engine.setFullscreen().catch(() => prefs?.fullscreen ?? false);
+    setPrefs((p) => (p ? { ...p, fullscreen: on } : p));
+  };
+  return (
+    <Group title="Window">
+      <div className="set-toggles">
+        <K.Toggle label="Remember the window" description="Kanade opens the way you left it: full screen, maximised, or the same size and place." checked={prefs?.remember ?? true}
+          onChange={(v: boolean) => { setPrefs((p) => (p ? { ...p, remember: v } : p)); engine.setRememberWindow(v).catch(() => {}); }} />
+      </div>
+      <div className="set-row-actions">
+        <K.Button variant="secondary" size="sm" onClick={toggleFullscreen}>{prefs?.fullscreen ? "Leave full screen" : "Full screen"}</K.Button>
+        <span className="kd-muted set-note">Or press <kbd>F11</kbd> on any screen.</span>
+      </div>
+    </Group>
   );
 }
 
@@ -293,7 +323,7 @@ function PlaybackSection({ settings, update }: Pick<Props, "settings" | "update"
             ["Space", "Play or pause"], ["← →", "Back or forward 5 seconds"], ["Home", "Back to the start"], ["[ ]", "Slower or faster"],
             ["Shift H", "Jump to the hardest passage"], ["Shift L", "Set loop A, then B, then clear"], ["Shift W", "Wait for me on or off"],
             ["Shift 0–3", "Listen, left hand, right hand, both"], ["A – K", "Play the piano (W, E, T, Y, U for sharps)"], ["Z X", "Octave down or up"],
-            ["/", "Search the library"], ["Enter", "Play the selected song"], ["Esc", "Back"],
+            ["/", "Search the library"], ["F11", "Full screen on or off"], ["Enter", "Play the selected song"], ["Esc", "Back"],
           ].map(([k, v]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}
         </dl>
       </Group>

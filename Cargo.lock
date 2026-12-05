@@ -1991,7 +1991,7 @@ dependencies = [
 
 [[package]]
 name = "kanade"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "kanade-engine",
  "midir",
@@ -2007,7 +2007,7 @@ dependencies = [
 
 [[package]]
 name = "kanade-engine"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "anyhow",
  "cpal",
@@ -2019,7 +2019,7 @@ dependencies = [
 
 [[package]]
 name = "kanade-setup"
-version = "0.1.3"
+version = "0.1.4"
 dependencies = [
  "mslnk",
  "serde",
