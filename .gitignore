@@ -1,0 +1,17 @@
+node_modules/
+dist/
+dist-setup/
+dist-installer/
+target/
+renders/
+src-tauri/gen/
+# Large sample libraries and their downloads: fetch them, don't commit them.
+instruments/
+# Build outputs of the vendored sampler.
+third_party/sfizz/build/
+third_party/sfizz/build-vs/
+third_party/*.log
+third_party/.dl/
+tsconfig.tsbuildinfo
+installer/gen/
+.claude/settings.local.json

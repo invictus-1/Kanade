@@ -1,0 +1,111 @@
+/* Kanade Setup. Builds on the design system's installer classes (kd-inst-*). */
+html, body, #root { height: 100%; margin: 0; overflow: hidden; }
+body { background: var(--surface); color: var(--ink); font: 500 14px/20px var(--font-sans); user-select: none; -webkit-font-smoothing: antialiased; }
+html { transition: background-color 600ms var(--ease-glide); }
+html * { transition-property: background-color, border-color, color; transition-duration: 450ms; transition-timing-function: var(--ease-glide); }
+.kd-key, .art-notes, .kd-btn, .rise-ch { transition-duration: 180ms; }
+
+.setup { display: grid; grid-template-columns: 340px 1fr; height: 100%; background: var(--surface); animation: kd-fade-in 500ms var(--ease-glide) both; }
+
+/* ---------- art panel ---------- */
+.art { position: relative; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden; background: radial-gradient(120% 70% at 50% 0%, var(--gold-soft), transparent 70%), var(--lane); border-right: 1px solid var(--line); }
+.art-notes { position: absolute; left: 0; right: 0; top: 0; bottom: 92px; width: 100%; height: calc(100% - 92px); pointer-events: none; }
+.art-head { position: absolute; inset: 0 0 auto 0; padding: 36px 32px 0; pointer-events: none; z-index: 2;
+  background: linear-gradient(var(--lane) 55%, transparent); padding-bottom: 60px; }
+.art-head .mark { display: inline-block; font: 400 26px/32px var(--font-display); color: var(--gold-ink); animation: kd-fade-in 900ms 120ms var(--ease-glide) both, breathe 5s 1.2s ease-in-out infinite; }
+.art-head .name { font: 300 64px/66px var(--font-display); letter-spacing: -0.01em; color: var(--ink); margin-top: 2px; }
+.art-head .tag { font: 500 13px/18px var(--font-sans); color: var(--ink-muted); animation: kd-rise-in 700ms 650ms var(--ease-glide) both; }
+.art-head .ver { margin-top: 14px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-faint); animation: kd-fade-in 700ms 900ms var(--ease-glide) both; }
+.art-keys { position: relative; z-index: 1; border-top: 1px solid var(--line); animation: keys-in 900ms 200ms var(--ease-glide) both; }
+@keyframes breathe { 0%, 100% { text-shadow: none; } 50% { text-shadow: 0 0 18px color-mix(in srgb, var(--gold) 70%, transparent); } }
+@keyframes keys-in { from { transform: translateY(100%); } to { transform: none; } }
+
+.rise-ch { display: inline-block; animation: rise-ch 700ms var(--ease-glide) both; }
+@keyframes rise-ch { from { opacity: 0; transform: translateY(0.45em); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+
+/* ---------- main column ---------- */
+.main { position: relative; display: flex; flex-direction: column; padding: 0 36px 28px; min-width: 0; }
+.titlebar { display: flex; justify-content: flex-end; gap: 2px; height: 40px; margin: 0 -36px 0 0; flex: none; }
+.tb { display: grid; place-items: center; width: 46px; height: 32px; border: 0; background: transparent; color: var(--ink-muted); cursor: pointer; transition-duration: 120ms; }
+.tb:hover { background: var(--surface-sunken); color: var(--ink); }
+.tb-close:hover { background: #c42b1c; color: #fff; }
+.tb:disabled { opacity: 0.35; cursor: default; background: transparent; color: var(--ink-muted); }
+.main .kd-steps { margin: 8px 0 30px; }
+.kd-step-dot { transition: background-color 400ms var(--ease-glide), border-color 400ms var(--ease-glide), transform 400ms var(--ease-spring); }
+
+.stage { position: relative; flex: 1; min-height: 0; }
+.pane { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 18px; }
+.pane > * { animation: pane-in 620ms var(--ease-glide) both; }
+.pane > *:nth-child(2) { animation-delay: 60ms; }
+.pane > *:nth-child(3) { animation-delay: 120ms; }
+.pane > *:nth-child(4) { animation-delay: 180ms; }
+.pane > *:nth-child(5) { animation-delay: 240ms; }
+.pane > *:nth-child(6) { animation-delay: 300ms; }
+.stage.is-back .pane > * { animation-name: pane-in-back; }
+@keyframes pane-in { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
+@keyframes pane-in-back { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
+.kd-inst-title { font-size: 34px; line-height: 40px; }
+.kd-inst-text { max-width: 440px; }
+.kd-inst-text .kd-mono { font-size: 12.5px; color: var(--ink); word-break: break-all; }
+
+.actions { margin-top: auto; display: flex; align-items: center; gap: 8px; }
+.actions:not(:has(.grow)) { justify-content: flex-end; }
+.grow { flex: 1; }
+.fine { font: 500 12px/16px var(--font-sans); color: var(--ink-faint); }
+
+/* Welcome: themes */
+.themes { display: flex; gap: 14px; margin-top: 4px; }
+.theme { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0; border: 0; background: none; cursor: pointer; color: var(--ink-muted); font: 600 12px/16px var(--font-sans); }
+.theme .kd-inst-swatch { width: 58px; height: 58px; transition: transform 300ms var(--ease-spring), box-shadow 300ms var(--ease-glide); }
+.theme:hover .kd-inst-swatch { transform: translateY(-3px); }
+.theme.is-on { color: var(--ink); }
+.theme.is-on .kd-inst-swatch { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--gold); transform: translateY(-2px) scale(1.04); }
+.theme:focus-visible { outline: none; }
+.theme:focus-visible .kd-inst-swatch { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--focus); }
+
+/* Music: folder choices */
+.folders { display: flex; flex-direction: column; gap: 6px; max-height: 214px; overflow-y: auto; margin-right: -6px; padding-right: 6px; }
+.folder { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: var(--radius-md); border: 1px solid var(--line); background: var(--surface-raised); color: var(--ink); text-align: left; cursor: pointer; animation: kd-rise-in 500ms var(--ease-glide) both; transition: border-color 200ms, background-color 200ms; }
+.folder:hover { border-color: var(--line-strong); }
+.folder.is-on { border-color: var(--gold); background: var(--gold-soft); }
+.folder-check { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid var(--line-strong); color: var(--on-gold); transition: background-color 200ms, border-color 200ms; }
+.folder.is-on .folder-check { background: var(--gold); border-color: var(--gold); animation: kd-pop 320ms var(--ease-spring); }
+.folder-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.folder-name { font: 600 14px/19px var(--font-sans); }
+.folder-path { font-size: 11.5px; line-height: 16px; color: var(--ink-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-count { flex: none; font: 600 12px/16px var(--font-sans); color: var(--gold-ink); }
+.folders-searching, .folders-empty { display: flex; align-items: center; gap: 10px; padding: 14px 2px; color: var(--ink-muted); }
+.dot-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--gold); animation: dot-pulse 1s ease-in-out infinite; }
+@keyframes dot-pulse { 0%, 100% { transform: scale(0.6); opacity: 0.4; } 50% { transform: scale(1.2); opacity: 1; } }
+
+/* Options */
+.kd-inst-path .kd-mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kd-inst-note.is-short { color: var(--miss); }
+.toggles { display: flex; flex-direction: column; gap: 14px; max-width: 460px; }
+
+/* Installing */
+.phase { animation: phase-in 520ms var(--ease-glide) both !important; }
+@keyframes phase-in { from { opacity: 0; transform: translateY(10px); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+.big-pct { display: flex; align-items: baseline; gap: 4px; margin-top: 6px; color: var(--ink); }
+.big-pct .kd-mono { font: 300 76px/76px var(--font-display); font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.big-pct small { font: 400 26px/26px var(--font-display); color: var(--ink-muted); }
+.kd-inst-progress.big { height: 8px; margin-top: 0; overflow: visible; }
+.kd-inst-progress.big > span { overflow: hidden; box-shadow: 0 0 14px color-mix(in srgb, var(--gold) 55%, transparent); transition: none; }
+.kd-inst-file { font-size: 12px; color: var(--ink-muted); min-height: 18px; }
+.kd-inst-file .kd-mono:first-child { max-width: 360px; }
+
+/* Ready */
+.ready { justify-content: flex-start; }
+.done-mark { position: relative; display: grid; place-items: center; width: 64px; height: 64px; margin-top: 6px; }
+.done-mark .kd-inst-done { width: 64px; height: 64px; position: relative; z-index: 1; }
+.done-mark .ring { position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--gold); animation: ring 1.6s 0.15s var(--ease-glide) both; }
+.done-mark .ring.r2 { animation-delay: 0.45s; }
+@keyframes ring { from { transform: scale(0.8); opacity: 0.9; } to { transform: scale(2.6); opacity: 0; } }
+.fail-mark { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: color-mix(in srgb, var(--miss) 16%, transparent); color: var(--miss); animation: kd-pop 520ms var(--ease-spring) both !important; }
+
+/* While working, the window can't be closed and the cursor says so. */
+.setup.is-busy .art { cursor: progress; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; }
+}

@@ -1,0 +1,23 @@
+[package]
+name = "kanade-engine"
+version = "0.1.0"
+edition = "2021"
+description = "Kanade's audio engine: sfizz sampler, MIDI file sequencer and audio output"
+license = "MIT"
+links = "sfizz"
+
+[dependencies]
+anyhow = "1.0.105"
+cpal = "0.18.2"
+encoding_rs = "0.8.44"
+hound = "3.5.1"
+midly = "0.5.3"
+rtrb = "0.4.1"
+
+[[bin]]
+name = "kanade-render"
+path = "src/bin/kanade-render.rs"
+
+[[bin]]
+name = "kanade-inspect"
+path = "src/bin/kanade-inspect.rs"

@@ -1,0 +1,319 @@
+import { useEffect, useRef, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
+import { K } from "../ds";
+import { inTauri, type AudioInfo, type FolderSuggestion, type Library, type MidiDevices } from "../engine";
+import { THEMES, type Intensity, type KeyEffect, type Settings } from "../store";
+import type { PianoState } from "../App";
+
+export type Section = "library" | "sound" | "appearance" | "playback" | "about";
+const SECTIONS: { id: Section; label: string; icon: "folder" | "headphones" | "palette" | "keys" | "info" }[] = [
+  { id: "library", label: "Library", icon: "folder" },
+  { id: "sound", label: "Sound", icon: "headphones" },
+  { id: "appearance", label: "Appearance", icon: "palette" },
+  { id: "playback", label: "Playback", icon: "keys" },
+  { id: "about", label: "About", icon: "info" },
+];
+
+interface Props {
+  active: boolean;
+  section: Section;
+  onSection: (s: Section) => void;
+  settings: Settings;
+  update: (p: Partial<Settings>) => void;
+  piano: PianoState;
+  audio: AudioInfo | null;
+  library: Library | null;
+  scanning: boolean;
+  suggestions: FolderSuggestion[];
+  midi: MidiDevices | null;
+  onMidi: (preferred: string | null, enabled: boolean) => void;
+  onRescan: () => void;
+  onBack: () => void;
+}
+
+export function SettingsScreen({ active, section, onSection, settings, update, piano, audio, library, scanning, suggestions, midi, onMidi, onRescan, onBack }: Props) {
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === "Escape") return e.preventDefault(), onBack();
+      if (e.target instanceof HTMLInputElement) return;
+      const i = SECTIONS.findIndex((s) => s.id === section);
+      if (e.code === "ArrowDown" && e.altKey) onSection(SECTIONS[(i + 1) % SECTIONS.length].id);
+      if (e.code === "ArrowUp" && e.altKey) onSection(SECTIONS[(i - 1 + SECTIONS.length) % SECTIONS.length].id);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [active, section, onSection, onBack]);
+
+  return (
+    <div className="settings">
+      <header className="lib-top">
+        <button className="back" onClick={onBack} aria-label="Back (Esc)">
+          <K.Icon name="chevron-right" size={18} />
+          <span>Back</span>
+        </button>
+        <h1 className="lib-heading">Settings</h1>
+      </header>
+      <div className="set-body">
+        <nav className="set-nav" aria-label="Settings sections">
+          {SECTIONS.map((s) => (
+            <button key={s.id} className={"side-item" + (s.id === section ? " is-on" : "")} aria-current={s.id === section || undefined} onClick={() => onSection(s.id)}>
+              <K.Icon name={s.icon} size={18} />
+              <span>{s.label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="set-content">
+          <div className="set-page" key={section}>
+            {section === "library" && <LibrarySection settings={settings} update={update} library={library} scanning={scanning} suggestions={suggestions} onRescan={onRescan} />}
+            {section === "sound" && <SoundSection settings={settings} update={update} piano={piano} audio={audio} midi={midi} onMidi={onMidi} />}
+            {section === "appearance" && <AppearanceSection settings={settings} update={update} />}
+            {section === "playback" && <PlaybackSection settings={settings} update={update} />}
+            {section === "about" && <AboutSection piano={piano} />}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Group({ title, intro, children }: { title: string; intro?: string; children: React.ReactNode }) {
+  return (
+    <section className="set-group">
+      <h2 className="set-title">{title}</h2>
+      {intro ? <p className="set-intro kd-muted">{intro}</p> : null}
+      {children}
+    </section>
+  );
+}
+
+function LibrarySection({ settings, update, library, scanning, suggestions, onRescan }: Pick<Props, "settings" | "update" | "library" | "scanning" | "suggestions" | "onRescan">) {
+  const add = (paths: string[]) => update({ folders: [...settings.folders, ...paths.filter((p) => !settings.folders.includes(p))] });
+  const choose = async () => {
+    if (!inTauri) return add(suggestions.map((s) => s.path));
+    const picked = await open({ directory: true, multiple: true, title: "Choose folders with MIDI files" });
+    const list = Array.isArray(picked) ? picked : picked ? [picked] : [];
+    if (list.length) add(list);
+  };
+  const rootInfo = (p: string) => library?.roots.find((r) => r.path === p);
+  const unused = suggestions.filter((s) => !settings.folders.includes(s.path));
+  return (
+    <>
+      <Group title="MIDI folders" intro="Kanade reads every .mid, .midi and .kar file in these folders and their subfolders. Changes are picked up each time it starts.">
+        <div className="folder-list">
+          {settings.folders.map((f) => {
+            const r = rootInfo(f);
+            return (
+              <div key={f} className="folder-row">
+                <K.Icon name={r?.missing ? "warn" : "folder"} size={20} />
+                <div className="folder-row-text">
+                  <span className="folder-row-name">{f.split(/[\\/]/).filter(Boolean).pop()}</span>
+                  <span className="kd-mono kd-muted folder-row-path">{f}</span>
+                </div>
+                <span className={"folder-row-count" + (r?.missing ? " warn" : "")}>{r ? (r.missing ? "Not found" : `${r.songs} songs`) : "…"}</span>
+                <K.IconButton icon="x" label={`Remove ${f}`} size="sm" onClick={() => update({ folders: settings.folders.filter((x) => x !== f) })} />
+              </div>
+            );
+          })}
+          {!settings.folders.length ? <div className="kd-muted folder-none">No folders yet.</div> : null}
+        </div>
+        <div className="set-row-actions">
+          <K.Button variant="primary" icon="plus" onClick={choose}>Add folder…</K.Button>
+          <K.Button variant="secondary" icon="loop" onClick={onRescan} disabled={scanning || !settings.folders.length}>{scanning ? "Reading…" : "Read again"}</K.Button>
+          {library && settings.folders.length ? (
+            <span className="kd-muted set-note">
+              {library.songs.length.toLocaleString("en-US")} songs · read in {(library.milliseconds / 1000).toFixed(1)} s
+              {library.failed.length ? ` · ${library.failed.length} couldn't be read` : ""}
+            </span>
+          ) : null}
+        </div>
+      </Group>
+      {unused.length ? (
+        <Group title="Found on this PC" intro="Folders that already hold MIDI files.">
+          <div className="folder-list">
+            {unused.map((s) => (
+              <button key={s.path} className="folder-row is-suggest" onClick={() => add([s.path])}>
+                <K.Icon name="folder" size={20} />
+                <div className="folder-row-text">
+                  <span className="folder-row-name">{s.name}</span>
+                  <span className="kd-mono kd-muted folder-row-path">{s.path}</span>
+                </div>
+                <span className="folder-row-count">{s.songs} songs</span>
+                <K.Icon name="plus" size={18} />
+              </button>
+            ))}
+          </div>
+        </Group>
+      ) : null}
+    </>
+  );
+}
+
+function SoundSection({ settings, update, piano, audio, midi, onMidi }: Pick<Props, "settings" | "update" | "piano" | "audio" | "midi" | "onMidi">) {
+  const inputs = midi?.inputs ?? [];
+  return (
+    <>
+      <Group title="MIDI keyboard" intro="Plug in a digital piano or MIDI keyboard over USB and Kanade connects to it by itself, even after start-up. Practice mode judges what you play on it.">
+        <div className={"midi-status" + (midi?.connected ? " is-on" : "")}>
+          <span className="midi-dot" />
+          <div className="folder-row-text">
+            <span className="folder-row-name">{midi?.connected ?? (midi?.enabled === false ? "MIDI input is off" : "No keyboard connected")}</span>
+            <span className="kd-muted midi-sub">{midi?.connected ? "Connected · what you play sounds on the selected piano" : inputs.length ? `${inputs.length} MIDI ${inputs.length === 1 ? "device" : "devices"} found` : "Looking for devices every two seconds"}</span>
+          </div>
+        </div>
+        <div className="set-inline">
+          <K.SegmentedControl
+            label="Which keyboard"
+            value={midi?.enabled === false ? "off" : midi?.preferred ?? "any"}
+            onChange={(v: string) => onMidi(v === "any" || v === "off" ? null : v, v !== "off")}
+            options={[{ value: "any", label: "Automatic" }, ...inputs.map((n) => ({ value: n, label: n })), { value: "off", label: "Off" }]}
+          />
+        </div>
+      </Group>
+      <Group title="Piano" intro="Both are sampled from the same Yamaha C5 concert grand. Switching keeps your place in the song.">
+        <div className="piano-cards">
+          {piano.instruments.map((i) => {
+            const on = piano.selected === i.id;
+            const state = piano.loading === i.id ? "Loading…" : piano.ready === i.id ? "In use" : i.available ? "" : "Not installed";
+            return (
+              <button key={i.id} className={"piano-card" + (on ? " is-on" : "")} disabled={!i.available} onClick={() => piano.load(i.id)} aria-pressed={on}>
+                <span className="piano-card-head">
+                  <span className="piano-card-name">{i.name}</span>
+                  {state ? <span className={"piano-card-state" + (piano.loading === i.id ? " is-loading" : "")}>{state}</span> : null}
+                </span>
+                <span className="piano-card-detail kd-muted">{i.detail}</span>
+                <span className="piano-card-credit kd-muted">{i.credit}</span>
+              </button>
+            );
+          })}
+        </div>
+      </Group>
+      <Group title="Output">
+        <div className="set-slider">
+          <K.Slider label="Volume" value={settings.volume} min={0} max={100} onChange={(v: number) => update({ volume: v })} format={(v: number) => (v <= 0 ? "Muted" : `${(((v - 80) / 80) * 40).toFixed(1)} dB`)} />
+        </div>
+        <dl className="stats set-stats">
+          <div className="wide"><dt>Device</dt><dd>{audio?.available ? audio.device : "Unavailable"}</dd></div>
+          <div><dt>Sample rate</dt><dd className="kd-mono">{audio?.available ? `${(audio.sampleRate / 1000).toFixed(1)} kHz` : "–"}</dd></div>
+          <div><dt>Limiter</dt><dd>On, −0.3 dBFS</dd></div>
+        </dl>
+        <p className="kd-muted set-note">Kanade plays through Windows' default output device. Device choice and exclusive mode are on the way.</p>
+      </Group>
+    </>
+  );
+}
+
+const EFFECTS: { value: KeyEffect; label: string }[] = [{ value: "bloom", label: "Bloom" }, { value: "ripple", label: "Ripple" }, { value: "rise", label: "Rise" }];
+const INTENSITIES: { value: Intensity; label: string }[] = [{ value: "subtle", label: "Subtle" }, { value: "normal", label: "Normal" }, { value: "vivid", label: "Vivid" }];
+
+function AppearanceSection({ settings, update }: Pick<Props, "settings" | "update">) {
+  // A little phrase on the preview keyboard so effect changes can be seen.
+  const [pressed, setPressed] = useState<Record<number, "left" | "right">>({});
+  const timer = useRef<number[]>([]);
+  const demo = () => {
+    timer.current.forEach(clearTimeout);
+    const phrase: [number, "left" | "right", number, number][] = [[48, "left", 0, 900], [55, "left", 120, 780], [64, "right", 240, 300], [67, "right", 420, 300], [72, "right", 600, 520], [76, "right", 760, 480]];
+    setPressed({});
+    timer.current = phrase.flatMap(([k, h, at, len]) => [
+      window.setTimeout(() => setPressed((p) => ({ ...p, [k]: h })), at),
+      window.setTimeout(() => setPressed((p) => { const n = { ...p }; delete n[k]; return n; }), at + len),
+    ]);
+  };
+  useEffect(() => {
+    const t = window.setTimeout(demo, 350);
+    return () => { clearTimeout(t); timer.current.forEach(clearTimeout); };
+  }, [settings.effect, settings.intensity, settings.effects]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <>
+      <Group title="Theme">
+        <div className="theme-grid">
+          {THEMES.map((t) => (
+            <K.ThemeCard key={t.id} theme={t.id} name={t.name} description={t.description} selected={settings.theme === t.id} onClick={() => update({ theme: t.id })} />
+          ))}
+        </div>
+      </Group>
+      <Group title="Key effects" intro="What happens when a key goes down.">
+        <div className="set-toggles">
+          <K.Toggle label="Key effects" description="Light up keys as they are played" checked={settings.effects} onChange={(v: boolean) => update({ effects: v })} />
+        </div>
+        <div className={"set-inline" + (settings.effects ? "" : " is-off")}>
+          <K.SegmentedControl label="Effect" value={settings.effect} onChange={(v: string) => update({ effect: v as KeyEffect })} options={EFFECTS} />
+          <K.SegmentedControl label="Intensity" value={settings.intensity} onChange={(v: string) => update({ intensity: v as Intensity })} options={INTENSITIES} />
+          <K.Button variant="ghost" size="sm" icon="play" onClick={demo}>Preview</K.Button>
+        </div>
+        <div className="set-preview">
+          <K.Keyboard low={48} high={83} pressed={pressed} height={96} effect={settings.effects ? settings.effect : "off"} intensity={settings.intensity} labels="c" label="Effect preview" />
+        </div>
+      </Group>
+      <Group title="Notes">
+        <div className="set-toggles">
+          <K.Toggle label="Note names" description="Write the note name on each falling note" checked={settings.labels} onChange={(v: boolean) => update({ labels: v })} />
+        </div>
+      </Group>
+    </>
+  );
+}
+
+function PlaybackSection({ settings, update }: Pick<Props, "settings" | "update">) {
+  return (
+    <>
+      <Group title="Falling notes">
+        <div className="set-slider">
+          <K.Slider label="Note speed" value={Math.round((6.4 - settings.window) * 10)} min={4} max={52} onChange={(v: number) => update({ window: Math.round((6.4 - v / 10) * 10) / 10 })} format={() => `${settings.window.toFixed(1)} s on screen`} />
+        </div>
+        <div className="set-slider">
+          <K.Slider label="Lead-in" value={settings.leadIn * 2} min={0} max={10} onChange={(v: number) => update({ leadIn: v / 2 })} format={(v: number) => (v ? `${(v / 2).toFixed(1)} s before the first note` : "None")} />
+        </div>
+      </Group>
+      <Group title="Practice" intro="Pick the hands you play with the Listen / Left / Right / Both switch in the player. The song plays the other hand and scores yours.">
+        <div className="set-toggles">
+          <K.Toggle label="Wait for me" description="The song stops at each chord until you play it. Off: it keeps going and counts misses." checked={settings.wait} onChange={(v: boolean) => update({ wait: v })} />
+        </div>
+      </Group>
+      <Group title="Keyboard">
+        <div className="set-toggles">
+          <K.Toggle label="Always show all 88 keys" description="Otherwise the keyboard fits the song's range, so keys are bigger" checked={settings.fullKeyboard} onChange={(v: boolean) => update({ fullKeyboard: v })} />
+        </div>
+      </Group>
+      <Group title="Shortcuts">
+        <dl className="shortcuts">
+          {[
+            ["Space", "Play or pause"], ["← →", "Back or forward 5 seconds"], ["Home", "Back to the start"], ["[ ]", "Slower or faster"],
+            ["Shift H", "Jump to the hardest passage"], ["Shift L", "Set loop A, then B, then clear"], ["Shift W", "Wait for me on or off"],
+            ["Shift 0–3", "Listen, left hand, right hand, both"], ["A – K", "Play the piano (W, E, T, Y, U for sharps)"], ["Z X", "Octave down or up"],
+            ["/", "Search the library"], ["Enter", "Play the selected song"], ["Esc", "Back"],
+          ].map(([k, v]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}
+        </dl>
+      </Group>
+    </>
+  );
+}
+
+function AboutSection({ piano }: { piano: PianoState }) {
+  return (
+    <>
+      <div className="about-brand">
+        <span className="home-mark" aria-hidden>奏</span>
+        <div>
+          <div className="about-name">Kanade</div>
+          <div className="kd-muted kd-mono">Version 0.1</div>
+        </div>
+      </div>
+      <Group title="Credits" intro="Kanade stands on generous open work.">
+        <ul className="credits">
+          {piano.instruments.map((i) => <li key={i.id}><b>{i.name}</b><span className="kd-muted">{i.credit}</span></li>)}
+          <li><b>sfizz</b><span className="kd-muted">SFZ sampler by the SFZTools team · BSD 2-Clause</span></li>
+          <li><b>Tauri, React, cpal, midly</b><span className="kd-muted">MIT / Apache 2.0</span></li>
+        </ul>
+      </Group>
+      <Group title="Difficulty levels" intro="Worked out from the notes: speed per hand, chord stretch, leaps, chord thickness, hand independence, accidentals and length. Files without separate hand parts are split at middle C, so treat those ratings as rough.">
+        <dl className="shortcuts">
+          {["Beginner", "Easy", "Intermediate", "Advanced", "Virtuoso"].map((l, i) => (
+            <div key={l}><dt><span className={`lvl lvl-${i + 1}`}>{l}</span></dt><dd>{["Under 2.5", "2.5 – 3.7", "3.7 – 5.1", "5.1 – 6.6", "6.6 and up"][i]} out of 10</dd></div>
+          ))}
+        </dl>
+      </Group>
+    </>
+  );
+}

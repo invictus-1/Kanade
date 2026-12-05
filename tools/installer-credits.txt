@@ -1,0 +1,18 @@
+Kanade
+======
+
+Kanade plays MIDI files through these freely licensed pieces of work:
+
+Pianos (in the instruments folder, each with its own README and licence)
+  - Accurate-Salamander Grand Piano, by the Accurate-Salamander Project
+    (Chisato Yamauchi), from Salamander Grand Piano by Alexander Holm.
+    Creative Commons Attribution 3.0.
+  - Salamander Grand Piano V3, by Alexander Holm; SFZ mapping by kinwie.
+    Creative Commons Attribution 3.0.
+
+Sampler
+  - sfizz, the SFZ sampler library, by the SFZTools team and contributors.
+    BSD 2-Clause licence; see sfizz.txt.
+
+Music
+  - Prelude in C major, BWV 846, by Johann Sebastian Bach (public domain).

@@ -1,0 +1,502 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { K } from "../ds";
+import { emptyScore, engine, type AudioInfo, type Score, type Song } from "../engine";
+import { comingKeys, Highway, soundingKeys } from "../Highway";
+import { fitRange, fmtTime, keyAt, layout } from "../keys";
+import { LEVELS, type Hands, type Settings, type SongProgress } from "../store";
+import type { PianoState, Toast } from "../App";
+
+const SHORT_NAMES: Record<string, string> = { "accurate-salamander": "Accurate", salamander: "Salamander" };
+/** Computer keys that play the piano (one octave and a third from C). */
+export const KEYMAP: Record<string, number> = { KeyA: 0, KeyW: 1, KeyS: 2, KeyE: 3, KeyD: 4, KeyF: 5, KeyT: 6, KeyG: 7, KeyY: 8, KeyH: 9, KeyU: 10, KeyJ: 11, KeyK: 12, KeyO: 13, KeyL: 14, KeyP: 15, Semicolon: 16 };
+const HAND_OPTIONS: { value: Hands; label: string }[] = [
+  { value: "none", label: "Listen" },
+  { value: "left", label: "Left" },
+  { value: "right", label: "Right" },
+  { value: "both", label: "Both" },
+];
+
+interface Props {
+  active: boolean;
+  song: Song;
+  startAt: number;
+  initialLoop: [number, number] | null;
+  settings: Settings;
+  update: (p: Partial<Settings>) => void;
+  piano: PianoState;
+  audio: AudioInfo | null;
+  midiDevice: string | null;
+  favourite: boolean;
+  progress: SongProgress;
+  onProgress: (f: (p: SongProgress) => SongProgress) => void;
+  onToggleFavourite: () => void;
+  onBack: () => void;
+  onSettings: () => void;
+  toast: Toast;
+}
+
+const accuracyOf = (s: Score) => {
+  const total = s.perfect + s.good + s.wrong + s.missed;
+  return total ? (s.perfect + s.good) / total : null;
+};
+
+export function Player({ active, song, startAt, initialLoop, settings, update, piano, audio, midiDevice, favourite, onProgress, onToggleFavourite, onBack, onSettings, toast }: Props) {
+  const leadIn = settings.leadIn;
+  const hands = settings.hands;
+  const practising = hands !== "none";
+  const takes = useCallback((h: 0 | 1) => hands === "both" || (hands === "left" && h === 0) || (hands === "right" && h === 1), [hands]);
+
+  const [speed, setSpeedState] = useState(1);
+  const [now, setNow] = useState(startAt);
+  const [playing, setPlaying] = useState(false);
+  const [waiting, setWaiting] = useState(false);
+  const [score, setScore] = useState<Score>(emptyScore);
+  const [latencyMs, setLatencyMs] = useState<number | null>(null);
+  const [voices, setVoices] = useState(0);
+  const [userKeys, setUserKeys] = useState<Record<number, "right" | "miss">>({});
+  const [missKeys, setMissKeys] = useState<Record<number, "miss">>({});
+  const [octave, setOctave] = useState(0);
+  const [stageH, setStageH] = useState(480);
+  const [loop, setLoopState] = useState<[number, number] | null>(initialLoop);
+  const [loopA, setLoopA] = useState<number | null>(null);
+  const clock = useRef({ pos: startAt, at: performance.now(), playing: false, speed: 1 });
+  const stageRef = useRef<HTMLDivElement>(null);
+  const seen = useRef({ count: 0, finished: false, lastPoll: performance.now(), unsaved: 0 });
+
+  // A new song (or the same one reopened) starts from its own position.
+  useEffect(() => {
+    clock.current = { ...clock.current, pos: startAt, at: performance.now(), playing: false };
+    setNow(startAt);
+    setLoopState(initialLoop);
+    setLoopA(null);
+    seen.current.finished = false;
+  }, [song, startAt, initialLoop]);
+
+  // Practice settings and loop go to the engine whenever they change.
+  useEffect(() => {
+    engine.setPractice({ left: hands === "left" || hands === "both", right: hands === "right" || hands === "both", wait: settings.wait }).catch(() => {});
+    setScore(emptyScore());
+    seen.current.count = 0;
+  }, [hands, settings.wait, song]);
+  useEffect(() => {
+    engine.setLoop(loop?.[0] ?? null, loop?.[1] ?? null).catch(() => {});
+  }, [loop, song]);
+  useEffect(() => () => void engine.setLoop(null, null).catch(() => {}), []);
+
+  // The parent passes fresh callbacks each render; keep the latest without restarting timers.
+  const onProgressRef = useRef(onProgress);
+  onProgressRef.current = onProgress;
+
+  // Time spent with the song playing goes into its progress, now and then and on leaving.
+  useEffect(() => {
+    const flush = () => {
+      const secs = seen.current.unsaved;
+      if (secs < 1) return;
+      seen.current.unsaved = 0;
+      onProgressRef.current((p) => ({ ...p, seconds: p.seconds + secs }));
+    };
+    const id = setInterval(flush, 15000);
+    return () => {
+      clearInterval(id);
+      flush();
+    };
+  }, [song]);
+
+  const finish = useCallback((s: Score) => {
+    const acc = accuracyOf(s);
+    const sp = clock.current.speed;
+    onProgressRef.current((p) => ({
+      ...p,
+      completions: p.completions + 1,
+      bestAccuracy: practising && acc != null ? Math.max(p.bestAccuracy ?? 0, acc) : p.bestAccuracy,
+      bestSpeed: practising && acc != null && acc >= 0.9 ? Math.max(p.bestSpeed ?? 0, sp) : p.bestSpeed,
+      mastered: p.mastered || (hands === "both" && !settings.wait && sp >= 1 && acc != null && acc >= 0.95),
+    }));
+    if (practising && acc != null) {
+      const grade = acc >= 0.95 ? "Superb" : acc >= 0.85 ? "Well played" : acc >= 0.7 ? "Getting there" : "Keep at it";
+      toast({ tone: acc >= 0.85 ? "good" : "info", title: `${grade} · ${(acc * 100).toFixed(1)}%`, message: `${s.perfect} perfect, ${s.good} good, ${s.missed} missed, ${s.wrong} wrong · best streak ${s.bestStreak} · ${Math.round(sp * 100)}% tempo` }, 9000);
+    }
+  }, [practising, hands, settings.wait, toast]);
+  const finishRef = useRef(finish);
+  finishRef.current = finish;
+
+  // Engine position, polled; the display clock runs smoothly in between.
+  useEffect(() => {
+    if (!active) return;
+    let alive = true;
+    const poll = async () => {
+      try {
+        const s = await engine.status();
+        if (!alive) return;
+        const c = clock.current;
+        const t = performance.now();
+        const predicted = c.playing ? c.pos + ((t - c.at) / 1000) * c.speed : c.pos;
+        // While waiting the engine holds still; follow it exactly.
+        const run = s.playing && !s.waiting;
+        if (run !== c.playing || Math.abs(predicted - s.position) > 0.04) {
+          clock.current = { ...c, pos: s.position, at: t, playing: run };
+        }
+        if (s.playing) seen.current.unsaved += (t - seen.current.lastPoll) / 1000;
+        seen.current.lastPoll = t;
+        setPlaying(s.playing);
+        setWaiting(s.waiting);
+        setVoices(s.voices);
+        setScore(s.score);
+        if (s.score.count !== seen.current.count) {
+          seen.current.count = s.score.count;
+          if (s.score.last === "wrong") {
+            const k = s.score.lastKey;
+            setMissKeys((m) => ({ ...m, [k]: "miss" }));
+            setTimeout(() => setMissKeys((m) => { const n = { ...m }; delete n[k]; return n; }), 320);
+          }
+        }
+        if (s.finished && !seen.current.finished) finishRef.current(s.score);
+        seen.current.finished = s.finished;
+        if (s.bufferFrames && s.sampleRate) setLatencyMs((s.bufferFrames / s.sampleRate) * 1000);
+      } catch {
+        /* engine unavailable: shown in the status line */
+      }
+    };
+    const id = setInterval(poll, 60);
+    poll();
+    return () => {
+      alive = false;
+      clearInterval(id);
+    };
+  }, [active]);
+
+  useEffect(() => {
+    if (!active) return;
+    let raf = 0;
+    const tick = () => {
+      const c = clock.current;
+      setNow(c.playing ? c.pos + ((performance.now() - c.at) / 1000) * c.speed : c.pos);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [active]);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setStageH(el.clientHeight));
+    ro.observe(el);
+    setStageH(el.clientHeight);
+    return () => ro.disconnect();
+  }, []);
+
+  // Keys played on a MIDI keyboard (the engine already sounds and judges them).
+  useEffect(() => engine.on<{ key: number; velocity: number }>("midi-note", ({ key, velocity }) => {
+    setUserKeys((u) => {
+      const n = { ...u };
+      if (velocity > 0) n[key] = "right";
+      else delete n[key];
+      return n;
+    });
+  }), []);
+
+  const setClock = (pos: number, playingNow = clock.current.playing) => {
+    clock.current = { ...clock.current, pos, at: performance.now(), playing: playingNow };
+    setNow(pos);
+  };
+
+  const togglePlay = useCallback(async () => {
+    if (playing) {
+      await engine.pause();
+      setPlaying(false);
+      setClock(clock.current.playing ? clock.current.pos + ((performance.now() - clock.current.at) / 1000) * clock.current.speed : clock.current.pos, false);
+    } else {
+      if (clock.current.pos >= song.duration - 0.05) {
+        await engine.seek(loop ? loop[0] : -leadIn);
+        setClock(loop ? loop[0] : -leadIn, false);
+      }
+      if (practising) {
+        await engine.resetScore();
+        seen.current.count = 0;
+      }
+      await engine.play();
+      setPlaying(true);
+      setClock(clock.current.pos, true);
+    }
+  }, [song, leadIn, playing, practising, loop]);
+
+  const seekTo = useCallback(async (t: number) => {
+    const pos = Math.max(-leadIn, Math.min(song.duration, t));
+    await engine.seek(pos);
+    setClock(pos);
+  }, [song, leadIn]);
+
+  const changeSpeed = useCallback(async (x: number) => {
+    const v = Math.round(Math.max(0.25, Math.min(2, x)) * 100) / 100;
+    const c = clock.current;
+    const cur = c.playing ? c.pos + ((performance.now() - c.at) / 1000) * c.speed : c.pos;
+    clock.current = { pos: cur, at: performance.now(), playing: c.playing, speed: v };
+    setSpeedState(v);
+    await engine.setSpeed(v);
+  }, []);
+
+  /** First press sets A, the second sets B and starts the loop, the third clears it. */
+  const cycleLoop = useCallback(() => {
+    const pos = Math.max(0, clock.current.pos);
+    if (loop) {
+      setLoopState(null);
+      setLoopA(null);
+    } else if (loopA == null) {
+      setLoopA(pos);
+    } else {
+      const [a, b] = [Math.min(loopA, pos), Math.max(loopA, pos)];
+      setLoopA(null);
+      if (b - a >= 0.5) {
+        setLoopState([a, b]);
+        seekTo(a);
+      } else toast({ tone: "warn", title: "That loop is too short", message: "Set A and B at least half a second apart." });
+    }
+  }, [loop, loopA, seekTo, toast]);
+
+  const press = useCallback((k: number, vel: number) => {
+    engine.noteOn(k, vel).catch(() => {});
+    setUserKeys((u) => ({ ...u, [k]: "right" }));
+  }, []);
+  const release = useCallback((k: number) => {
+    engine.noteOff(k).catch(() => {});
+    setUserKeys((u) => {
+      const n = { ...u };
+      delete n[k];
+      return n;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!active) return;
+    const down = new Set<string>();
+    const onDown = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code === "Escape") return e.preventDefault(), onBack();
+      if (e.code === "Space") return e.preventDefault(), void togglePlay();
+      if (e.code === "Home") return e.preventDefault(), void seekTo(loop ? loop[0] : -leadIn);
+      if (e.code === "ArrowLeft") return e.preventDefault(), void seekTo(clock.current.pos - 5);
+      if (e.code === "ArrowRight") return e.preventDefault(), void seekTo(clock.current.pos + 5);
+      if (e.code === "BracketLeft") return void changeSpeed(speed - 0.05);
+      if (e.code === "BracketRight") return void changeSpeed(speed + 0.05);
+      if (e.shiftKey) {
+        if (e.code === "KeyH") return void seekTo(song.difficulty.hardestAt - 1);
+        if (e.code === "KeyL") return cycleLoop();
+        if (e.code === "KeyW") return update({ wait: !settings.wait });
+        const hand = ({ Digit0: "none", Digit1: "left", Digit2: "right", Digit3: "both" } as Record<string, Hands>)[e.code];
+        if (hand) return update({ hands: hand });
+        return;
+      }
+      if (e.code === "KeyZ") return setOctave((o) => Math.max(-3, o - 1));
+      if (e.code === "KeyX") return setOctave((o) => Math.min(3, o + 1));
+      if (e.code in KEYMAP && !e.repeat && !down.has(e.code)) {
+        down.add(e.code);
+        press(60 + octave * 12 + KEYMAP[e.code], 90);
+      }
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.code in KEYMAP && down.has(e.code)) {
+        down.delete(e.code);
+        release(60 + octave * 12 + KEYMAP[e.code]);
+      }
+    };
+    window.addEventListener("keydown", onDown);
+    window.addEventListener("keyup", onUp);
+    return () => {
+      window.removeEventListener("keydown", onDown);
+      window.removeEventListener("keyup", onUp);
+    };
+  }, [active, togglePlay, seekTo, changeSpeed, press, release, speed, octave, onBack, leadIn, song, cycleLoop, loop, update, settings.wait]);
+
+  const [from, to] = useMemo<[number, number]>(() => (settings.fullKeyboard ? [21, 108] : fitRange(song.lowest, song.highest)), [song, settings.fullKeyboard]);
+  const keyMap = useMemo(() => layout(from, to), [from, to]);
+  const maxDur = useMemo(() => song.notes.reduce((m, n) => Math.max(m, n.d), 0), [song]);
+  // In practice the player's own notes show as hints, not as keys the song presses.
+  const pressed = useMemo(
+    () => ({ ...soundingKeys(song.notes, maxDur, now, practising ? takes : undefined), ...userKeys, ...missKeys }),
+    [song, maxDur, now, userKeys, missKeys, practising, takes],
+  );
+  const hints = useMemo(() => (practising ? comingKeys(song.notes, now, waiting ? 0.05 : 0.22 * speed, takes) : {}), [practising, song, now, waiting, speed, takes]);
+
+  const mouseKey = useRef<number | null>(null);
+  const onKeysPointer = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+    if (e.type === "pointerdown") e.currentTarget.setPointerCapture(e.pointerId);
+    if (e.type === "pointerup" || e.type === "pointercancel") {
+      if (mouseKey.current != null) release(mouseKey.current);
+      mouseKey.current = null;
+      return;
+    }
+    if (e.type === "pointermove" && mouseKey.current == null) return;
+    const k = keyAt(keyMap, x, y);
+    if (k === mouseKey.current) return;
+    if (mouseKey.current != null) release(mouseKey.current);
+    mouseKey.current = k;
+    if (k != null) press(k, Math.round(48 + Math.min(1, y / (keyMap[k].black ? 0.62 : 1)) * 72));
+  };
+
+  const keyH = Math.round(Math.min(150, Math.max(96, stageH * 0.2)));
+  const laneH = Math.max(120, stageH - keyH);
+  const windowSec = settings.window / speed;
+  const position = Math.max(0, Math.min(song.duration, now));
+  const current = piano.instruments.find((i) => i.id === (piano.ready ?? piano.selected));
+  const d = song.difficulty;
+  const hardPct = (d.hardestAt / song.duration) * 100;
+  const acc = accuracyOf(score);
+  const judged = score.count > 0;
+  const judgement = score.last === "perfect" ? "Perfect" : score.last === "good" ? "Good" : "Miss";
+
+  return (
+    <div className="player">
+      <header className="topbar">
+        <div className="topbar-left">
+          <button className="back" onClick={onBack} aria-label="Back to the library (Esc)">
+            <K.Icon name="chevron-right" size={18} />
+            <span>Library</span>
+          </button>
+        </div>
+        <div className="topbar-song">
+          <div className="song-title">{song.title}</div>
+          <div className="song-sub kd-muted">
+            {song.subtitle ? <span className="song-subtitle">{song.subtitle}</span> : null}
+            <span className={`lvl lvl-${d.level}`}>{LEVELS[d.level]}</span>
+            <span>{Math.round(song.bpm * speed)} BPM · {song.notes.length.toLocaleString("en-US")} notes · {fmtTime(song.duration)}</span>
+          </div>
+        </div>
+        <div className="topbar-actions">
+          <div className="piano-pick" title={current ? `${current.detail}\n${current.credit}` : undefined}>
+            <K.SegmentedControl
+              size="sm"
+              label="Piano"
+              value={piano.selected}
+              onChange={(v: string) => piano.load(v)}
+              options={piano.instruments.filter((i) => i.available).map((i) => ({ value: i.id, label: SHORT_NAMES[i.id] ?? i.name }))}
+            />
+            <span className={"piano-state" + (piano.loading ? " is-loading" : piano.ready ? " is-ready" : "")} aria-live="polite">
+              {piano.loading ? "Loading…" : piano.ready ? "Ready" : ""}
+            </span>
+          </div>
+          <K.IconButton icon="heart" label={favourite ? "Remove from favourites" : "Add to favourites"} active={favourite} onClick={onToggleFavourite} />
+          <K.IconButton icon="settings" label="Settings" onClick={onSettings} />
+        </div>
+      </header>
+
+      <main className="stage" ref={stageRef}>
+        <div className={"kd-highway hw" + (waiting ? " is-waiting" : "")}>
+          <Highway notes={song.notes} maxDur={maxDur} now={now} from={from} to={to} windowSec={windowSec} height={laneH} labels={settings.labels} />
+          <div className="keys" onPointerDown={onKeysPointer} onPointerMove={onKeysPointer} onPointerUp={onKeysPointer} onPointerCancel={onKeysPointer}>
+            <K.Keyboard low={from} high={to} pressed={pressed} hints={hints} height={keyH} effect={settings.effects ? settings.effect : "off"} intensity={settings.intensity} labels="c" label="Piano keyboard" />
+          </div>
+        </div>
+        {practising ? (
+          <div className="hud-wrap" key={hands + String(settings.wait)}>
+            <K.ScoreHUD accuracy={acc != null ? acc * 100 : 100} streak={score.streak} score={score.perfect * 100 + score.good * 60} judgement={judged ? judgement : undefined} judgeKey={score.count} />
+          </div>
+        ) : null}
+        {waiting ? (
+          <div className="waiting" style={{ bottom: keyH + 18 }}>
+            <span className="waiting-dot" /> Waiting for you · play the marked keys
+          </div>
+        ) : null}
+        {practising && !playing && !judged ? (
+          <div className="practice-hint" style={{ bottom: keyH + 18 }}>
+            {midiDevice ? `Playing on ${midiDevice}.` : "No MIDI keyboard found: use the mouse or keys A–K."} Press Space to start
+            {settings.wait ? ": the song waits for each chord." : "."}
+          </div>
+        ) : null}
+      </main>
+
+      <footer className="transport kd-transport">
+        <Seek duration={song.duration} position={position} hardest={d.level >= 3 ? hardPct : null} loop={loop} loopA={loopA} onSeek={seekTo} />
+        <div className="kd-transport-row">
+          <div className="time kd-mono">
+            {fmtTime(position)} <span className="kd-muted">/ {fmtTime(song.duration)}</span>
+          </div>
+          <div className="kd-transport-controls">
+            <K.IconButton icon="skip-back" label="Back to the start (Home)" onClick={() => seekTo(loop ? loop[0] : -leadIn)} />
+            <K.IconButton icon="play" altIcon="pause" variant="play" label={playing ? "Pause (Space)" : "Play (Space)"} active={playing} onClick={togglePlay} disabled={!piano.ready} />
+            <K.IconButton icon="skip-forward" label="Forward 5 seconds (→)" onClick={() => seekTo(clock.current.pos + 5)} />
+          </div>
+          <div className="kd-transport-right">
+            <div className="practice-group" title="Which hands you play (Shift+0–3)">
+              <K.SegmentedControl size="sm" label="Hands you play" value={hands} onChange={(v: string) => update({ hands: v as Hands })} options={HAND_OPTIONS} />
+              <K.IconButton icon="hourglass" label={settings.wait ? "Wait for me: on (Shift+W)" : "Wait for me: off (Shift+W)"} active={practising && settings.wait} disabled={!practising} onClick={() => update({ wait: !settings.wait })} />
+              <K.IconButton icon="loop" label={loop ? "Stop looping (Shift+L)" : loopA != null ? "Set loop end B (Shift+L)" : "Set loop start A (Shift+L)"} active={!!loop || loopA != null} onClick={cycleLoop} />
+            </div>
+            <div className="tempo" role="group" aria-label="Tempo">
+              <button className="tempo-step" aria-label="Slower ([)" onClick={() => changeSpeed(speed - 0.05)}>−</button>
+              <button className="kd-tempo" aria-label={`Tempo ${Math.round(speed * 100)} percent, reset to 100`} onClick={() => changeSpeed(1)}>
+                <K.Icon name="metronome" size={16} />
+                <span className="kd-mono">{Math.round(speed * 100)}%</span>
+              </button>
+              <button className="tempo-step" aria-label="Faster (])" onClick={() => changeSpeed(speed + 0.05)}>+</button>
+            </div>
+            <label className="volume" title="Volume">
+              <K.Icon name="volume" size={18} />
+              <input type="range" min={0} max={100} value={settings.volume} onChange={(e) => update({ volume: +e.target.value })} aria-label="Volume" style={{ "--v": settings.volume + "%" } as React.CSSProperties} />
+            </label>
+            <K.IconButton icon="keys" label={settings.fullKeyboard ? "Fit keyboard to the song" : "Show all 88 keys"} active={settings.fullKeyboard} onClick={() => update({ fullKeyboard: !settings.fullKeyboard })} />
+          </div>
+        </div>
+        <div className="statusline kd-mono kd-muted">
+          {audio?.available ? (
+            <>
+              <span>{audio.device}</span>
+              <span>{(audio.sampleRate / 1000).toFixed(1)} kHz</span>
+              {latencyMs != null ? <span className={latencyMs < 12 ? "kd-good" : latencyMs > 25 ? "warn" : ""}>{latencyMs.toFixed(1)} ms buffer</span> : null}
+              <span>{voices} voices</span>
+              <span className={midiDevice ? "kd-good" : ""}>{midiDevice ? `MIDI: ${midiDevice}` : "No MIDI keyboard"}</span>
+              {current ? <span className="credit">{current.credit}</span> : null}
+            </>
+          ) : (
+            <span className="warn">Audio output unavailable{audio?.error ? `: ${audio.error}` : ""}</span>
+          )}
+        </div>
+      </footer>
+    </div>
+  );
+}
+
+function Seek({ duration, position, hardest, loop, loopA, onSeek }: {
+  duration: number; position: number; hardest: number | null; loop: [number, number] | null; loopA: number | null; onSeek: (t: number) => void;
+}) {
+  const [drag, setDrag] = useState<number | null>(null);
+  const pct = duration ? ((drag ?? position) / duration) * 100 : 0;
+  const at = (e: React.PointerEvent<HTMLDivElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * duration;
+  };
+  const p = (t: number) => (t / Math.max(duration, 1)) * 100;
+  return (
+    <div
+      className="kd-seek"
+      role="slider"
+      tabIndex={0}
+      aria-label="Position"
+      aria-valuemin={0}
+      aria-valuemax={Math.round(duration)}
+      aria-valuenow={Math.round(position)}
+      aria-valuetext={`${fmtTime(position)} of ${fmtTime(duration)}`}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        setDrag(at(e));
+      }}
+      onPointerMove={(e) => drag != null && setDrag(at(e))}
+      onPointerUp={(e) => {
+        if (drag == null) return;
+        onSeek(at(e));
+        setDrag(null);
+      }}
+    >
+      <div className="kd-seek-track">
+        {hardest != null ? <span className="seek-hard" style={{ left: hardest + "%", width: Math.max(0.8, p(4)) + "%" }} title="Hardest passage (Shift+H)" /> : null}
+        {loop ? <span className="seek-loop" style={{ left: p(loop[0]) + "%", width: p(loop[1] - loop[0]) + "%" }}><b>A</b><b>B</b></span> : null}
+        {loopA != null ? <span className="seek-a" style={{ left: p(loopA) + "%" }}><b>A</b></span> : null}
+        <span className="kd-seek-fill" style={{ width: pct + "%" }} />
+        <span className="kd-seek-thumb" style={{ left: pct + "%" }} />
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,597 @@
+//! Kanade Setup: an animated, per-user installer (and, run with --uninstall, the uninstaller).
+//!
+//! The files to install are appended to this exe by `kanade-pack` (see payload.rs).
+//! For development, `KANADE_SETUP_SOURCE=<folder>` installs from a staging folder instead,
+//! and `KANADE_SETUP_TEST=1` copies files but leaves the registry and shortcuts alone.
+//! The web installer carries the app only and downloads the pianos (see download.rs).
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod download;
+mod payload;
+mod system;
+
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+
+pub const APP_EXE: &str = "kanade.exe";
+pub const UNINSTALLER: &str = "Uninstall Kanade.exe";
+/// Lists what was installed, so the uninstaller removes exactly that and nothing else.
+const MANIFEST: &str = "kanade-install.json";
+/// Kanade's identifier: its settings and caches live in %LOCALAPPDATA%\<this>.
+const APP_ID: &str = "app.kanade.player";
+
+enum Origin {
+    Packed(u64),
+    File(PathBuf),
+}
+
+struct Item {
+    path: String,
+    size: u64,
+    origin: Origin,
+}
+
+struct Payload {
+    version: String,
+    /// Bytes of this exe that are the program; the rest is payload.
+    exe_size: Option<u64>,
+    items: Vec<Item>,
+    /// Piano packs downloaded during install (the web installer).
+    remote: Vec<payload::Remote>,
+}
+
+impl Payload {
+    /// Bytes inside this exe.
+    fn total(&self) -> u64 {
+        self.items.iter().map(|i| i.size).sum()
+    }
+    /// Bytes on disk once installed.
+    fn installed(&self) -> u64 {
+        self.total() + self.remote.iter().map(|r| r.installed).sum::<u64>()
+    }
+    /// Bytes to download.
+    fn download(&self) -> u64 {
+        self.remote.iter().map(|r| r.size).sum()
+    }
+
+    /// `KANADE_SETUP_REMOTE=<pack.json>;<pack.json>` adds downloads to a test run.
+    fn test_remote() -> Vec<payload::Remote> {
+        std::env::var("KANADE_SETUP_REMOTE")
+            .map(|v| v.split(';').filter(|s| !s.is_empty()).filter_map(|f| serde_json::from_slice(&fs::read(f).ok()?).ok()).collect())
+            .unwrap_or_default()
+    }
+
+    fn load() -> Option<Payload> {
+        if let Ok(dir) = std::env::var("KANADE_SETUP_SOURCE") {
+            let root = PathBuf::from(dir);
+            let mut items = Vec::new();
+            walk(&root, &root, &mut items);
+            return Some(Payload { version: env!("CARGO_PKG_VERSION").into(), exe_size: None, items, remote: Self::test_remote() });
+        }
+        let exe = std::env::current_exe().ok()?;
+        let index = payload::read_index(&exe).ok()??;
+        Some(Payload {
+            version: index.version,
+            exe_size: Some(index.exe_size),
+            items: index.files.into_iter().map(|e| Item { path: e.path, size: e.size, origin: Origin::Packed(e.offset) }).collect(),
+            remote: index.remote,
+        })
+    }
+}
+
+fn walk(root: &Path, dir: &Path, out: &mut Vec<Item>) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.path());
+    for e in entries {
+        let p = e.path();
+        if p.is_dir() {
+            walk(root, &p, out);
+        } else if let Ok(meta) = e.metadata() {
+            let rel = p.strip_prefix(root).unwrap().components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/");
+            out.push(Item { path: rel, size: meta.len(), origin: Origin::File(p) });
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct Manifest {
+    version: String,
+    files: Vec<String>,
+    desktop: Option<PathBuf>,
+    start_menu: Option<PathBuf>,
+    /// Downloaded piano packs, so an update can skip the ones already here.
+    #[serde(default)]
+    packs: Vec<PackRecord>,
+}
+
+#[derive(Serialize, Deserialize, Default, Clone)]
+struct PackRecord {
+    sha256: String,
+    files: Vec<String>,
+}
+
+fn read_manifest(dir: &Path) -> Option<Manifest> {
+    serde_json::from_slice(&fs::read(dir.join(MANIFEST)).ok()?).ok()
+}
+
+#[derive(Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Install,
+    Uninstall,
+}
+
+struct Setup {
+    mode: Mode,
+    payload: Option<Payload>,
+    test: bool,
+    busy: AtomicBool,
+    /// Files and folders to remove once the uninstaller has exited.
+    cleanup: Mutex<Option<(Vec<PathBuf>, Vec<PathBuf>)>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Existing {
+    dir: String,
+    version: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SetupInfo {
+    mode: Mode,
+    version: String,
+    has_payload: bool,
+    test: bool,
+    /// Bytes on disk once installed.
+    bytes: u64,
+    /// Bytes to download (0 for the offline installer).
+    download: u64,
+    files: usize,
+    default_dir: String,
+    existing: Option<Existing>,
+    /// For the uninstaller: whether Kanade has settings and progress worth keeping.
+    has_user_data: bool,
+}
+
+fn local_data(app: &AppHandle) -> PathBuf {
+    app.path().local_data_dir().unwrap_or_else(|_| std::env::temp_dir())
+}
+
+fn uninstall_dir() -> Option<PathBuf> {
+    system::existing_install().map(|(d, _)| d).or_else(|| std::env::current_exe().ok()?.parent().map(Path::to_path_buf)).filter(|d| d.join(MANIFEST).is_file())
+}
+
+#[tauri::command]
+fn setup_info(app: AppHandle, state: State<Setup>) -> SetupInfo {
+    let existing = system::existing_install();
+    let default_dir = match (&state.mode, &existing) {
+        (Mode::Uninstall, _) => uninstall_dir().unwrap_or_default(),
+        (_, Some((dir, _))) => dir.clone(),
+        _ => local_data(&app).join("Programs").join("Kanade"),
+    };
+    // Test runs can be pointed at a scratch folder.
+    let default_dir = match (state.test, std::env::var("KANADE_SETUP_AUTO")) {
+        (true, Ok(d)) if state.mode == Mode::Install && !d.is_empty() => PathBuf::from(d),
+        _ => default_dir,
+    };
+    let payload = state.payload.as_ref();
+    SetupInfo {
+        mode: state.mode,
+        version: payload.map(|p| p.version.clone()).unwrap_or_else(|| env!("CARGO_PKG_VERSION").into()),
+        has_payload: payload.is_some(),
+        test: state.test,
+        bytes: payload.map(Payload::installed).unwrap_or(0),
+        download: payload.map(Payload::download).unwrap_or(0),
+        files: payload.map(|p| p.items.len()).unwrap_or(0),
+        default_dir: default_dir.display().to_string(),
+        existing: existing.map(|(dir, version)| Existing { dir: dir.display().to_string(), version }),
+        has_user_data: local_data(&app).join(APP_ID).is_dir(),
+    }
+}
+
+#[tauri::command]
+fn free_space(dir: String) -> Option<u64> {
+    system::free_space(Path::new(&dir))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Suggestion {
+    path: String,
+    name: String,
+    songs: usize,
+}
+
+fn is_midi(p: &Path) -> bool {
+    matches!(p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref(), Some("mid" | "midi" | "kar"))
+}
+
+/// Counts MIDI files under `dir`, a few levels deep, stopping early in huge trees.
+fn count_midi(dir: &Path, depth: u32, budget: &mut u32) -> usize {
+    let Ok(rd) = fs::read_dir(dir) else { return 0 };
+    let mut n = 0;
+    for e in rd.flatten() {
+        if *budget == 0 {
+            break;
+        }
+        *budget -= 1;
+        let p = e.path();
+        let Ok(t) = e.file_type() else { continue };
+        if t.is_dir() {
+            let name = e.file_name().to_string_lossy().to_lowercase();
+            if depth > 0 && !name.starts_with('.') && name != "node_modules" && name != "appdata" {
+                n += count_midi(&p, depth - 1, budget);
+            }
+        } else if is_midi(&p) {
+            n += 1;
+        }
+    }
+    n
+}
+
+/// Folders in the usual places that hold MIDI files, for the "Your music" step.
+#[tauri::command]
+async fn suggest_library(app: AppHandle) -> Vec<Suggestion> {
+    let p = app.path();
+    let bases: Vec<PathBuf> = [p.document_dir().ok(), p.audio_dir().ok(), p.download_dir().ok(), p.desktop_dir().ok()].into_iter().flatten().collect();
+    let mut out: Vec<Suggestion> = Vec::new();
+    for base in bases {
+        let Ok(rd) = fs::read_dir(&base) else { continue };
+        let mut loose = 0;
+        for e in rd.flatten() {
+            let path = e.path();
+            if path.is_dir() {
+                let mut budget = 20_000;
+                let songs = count_midi(&path, 4, &mut budget);
+                if songs > 0 {
+                    out.push(Suggestion { name: e.file_name().to_string_lossy().into(), path: path.display().to_string(), songs });
+                }
+            } else if is_midi(&path) {
+                loose += 1;
+            }
+        }
+        if loose > 0 {
+            let name = base.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            out.push(Suggestion { name, path: base.display().to_string(), songs: loose });
+        }
+    }
+    // Synthesia users keep their songs in a folder named after it; put those first.
+    out.sort_by_key(|s| (!s.path.to_lowercase().contains("synthesia"), std::cmp::Reverse(s.songs)));
+    out.truncate(6);
+    out
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallOptions {
+    dir: String,
+    desktop: bool,
+    start_menu: bool,
+    associate: bool,
+    theme: String,
+    folders: Vec<String>,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Progress {
+    phase: &'static str,
+    done: u64,
+    total: u64,
+    file: String,
+}
+
+#[derive(Serialize, Clone)]
+struct Finished {
+    ok: bool,
+    error: Option<String>,
+}
+
+fn emit(app: &AppHandle, phase: &'static str, done: u64, total: u64, file: &str) {
+    let _ = app.emit("progress", Progress { phase, done, total, file: file.into() });
+}
+
+/// Fails if Kanade is running from `dir`: Windows locks a running exe against writing.
+fn check_not_running(dir: &Path) -> Result<(), String> {
+    let exe = dir.join(APP_EXE);
+    if exe.is_file() && fs::OpenOptions::new().write(true).open(&exe).is_err() {
+        return Err("Kanade is open. Close it, then try again.".into());
+    }
+    Ok(())
+}
+
+fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<(), String> {
+    let payload = setup.payload.as_ref().ok_or("This copy of Kanade Setup has nothing to install.")?;
+    let dir = PathBuf::from(opts.dir.trim());
+    if !dir.is_absolute() {
+        return Err("Choose a full folder path, such as C:\\Kanade.".into());
+    }
+    fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+    let local = payload.total();
+    // Progress counts bytes copied plus bytes downloaded.
+    let total = local + payload.download();
+    let needed = payload.installed();
+    if let Some(free) = system::free_space(&dir) {
+        if free < needed + (64 << 20) {
+            return Err(format!("There isn't enough space: Kanade needs {:.1} GB and the drive has {:.1} GB free.", needed as f64 / 1e9, free as f64 / 1e9));
+        }
+    }
+    check_not_running(&dir)?;
+    let old = read_manifest(&dir);
+
+    // 1. Files.
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut packed = File::open(&me).map_err(|e| e.to_string())?;
+    let mut buf = vec![0u8; 1 << 20];
+    let (mut done, mut last) = (0u64, Instant::now() - Duration::from_secs(1));
+    for item in &payload.items {
+        let target = dir.join(item.path.replace('/', "\\"));
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Couldn't create {}: {e}", parent.display()))?;
+        }
+        let mut out = File::create(&target).map_err(|e| format!("Couldn't write {}: {e}", target.display()))?;
+        let mut copied = 0u64;
+        let mut src: Box<dyn Read> = match &item.origin {
+            Origin::Packed(offset) => {
+                packed.seek(SeekFrom::Start(*offset)).map_err(|e| e.to_string())?;
+                Box::new((&mut packed).take(item.size))
+            }
+            Origin::File(p) => Box::new(File::open(p).map_err(|e| e.to_string())?),
+        };
+        loop {
+            let n = src.read(&mut buf).map_err(|e| format!("Couldn't read the installer: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            out.write_all(&buf[..n]).map_err(|e| format!("Couldn't write {}: {e}", target.display()))?;
+            copied += n as u64;
+            done += n as u64;
+            if last.elapsed() >= Duration::from_millis(33) {
+                emit(app, "files", done, total, &item.path);
+                last = Instant::now();
+            }
+        }
+        if copied != item.size {
+            return Err(format!("The installer is damaged ({} is incomplete). Download it again.", item.path));
+        }
+    }
+    emit(app, "files", done, total, "");
+
+    // 2. Pianos to download; an update keeps packs that haven't changed.
+    let mut packs: Vec<PackRecord> = Vec::new();
+    for remote in &payload.remote {
+        let kept = old.as_ref().and_then(|o| o.packs.iter().find(|p| p.sha256 == remote.sha256)).filter(|p| p.files.iter().all(|f| dir.join(f.replace('/', "\\")).is_file()));
+        if let Some(rec) = kept {
+            packs.push(rec.clone());
+            done += remote.size;
+            emit(app, "download", done, total, "");
+            continue;
+        }
+        let base = done;
+        let header = download::install_pack(remote, &dir, |read, file| {
+            if last.elapsed() >= Duration::from_millis(33) {
+                emit(app, "download", base + read, total, file);
+                last = Instant::now();
+            }
+        })?;
+        done = base + remote.size;
+        packs.push(PackRecord { sha256: remote.sha256.clone(), files: header.files.into_iter().map(|f| f.path).collect() });
+    }
+    emit(app, "files", total, total, "");
+    let mut all_files: Vec<String> = payload.items.iter().map(|i| i.path.clone()).collect();
+    all_files.extend(packs.iter().flat_map(|p| p.files.iter().cloned()));
+
+    // Files from an older version that this one no longer has.
+    if let Some(old) = &old {
+        let keep: std::collections::HashSet<&str> = all_files.iter().map(String::as_str).collect();
+        for f in old.files.iter().filter(|f| !keep.contains(f.as_str())) {
+            let _ = fs::remove_file(dir.join(f.replace('/', "\\")));
+        }
+    }
+
+    // 2. The uninstaller: this program without its payload.
+    emit(app, "finishing", 0, 3, "Uninstall Kanade.exe");
+    let mut program = Vec::new();
+    File::open(&me).and_then(|f| f.take(payload.exe_size.unwrap_or(u64::MAX)).read_to_end(&mut program)).map_err(|e| e.to_string())?;
+    fs::write(dir.join(UNINSTALLER), &program).map_err(|e| format!("Couldn't write the uninstaller: {e}"))?;
+
+    // 3. Shortcuts, registry, first-run settings.
+    let paths = app.path();
+    let desktop = opts.desktop.then(|| paths.desktop_dir().ok()).flatten().map(|d| d.join("Kanade.lnk"));
+    let start_menu = opts.start_menu.then(|| paths.data_dir().ok()).flatten().map(|d| d.join(r"Microsoft\Windows\Start Menu\Programs\Kanade.lnk"));
+    let seed = serde_json::json!({ "theme": opts.theme, "folders": opts.folders });
+    if setup.test {
+        // Test runs leave the system alone; the seed goes next to the files for inspection.
+        fs::write(dir.join("first-run.test.json"), seed.to_string()).ok();
+    } else {
+        emit(app, "finishing", 1, 3, "Shortcuts");
+        for lnk in [&desktop, &start_menu].into_iter().flatten() {
+            system::shortcut(lnk, &dir).map_err(|e| format!("Couldn't create the shortcut {}: {e}", lnk.display()))?;
+        }
+        // Remove shortcuts the user turned off since the last install.
+        if let Some(old) = &old {
+            for (was, now) in [(&old.desktop, &desktop), (&old.start_menu, &start_menu)] {
+                if let (Some(was), None) = (was, now) {
+                    let _ = fs::remove_file(was);
+                }
+            }
+        }
+        emit(app, "finishing", 2, 3, "Registry");
+        let size_kb = ((needed + program.len() as u64) / 1024).min(u32::MAX as u64) as u32;
+        system::register(&dir, &payload.version, size_kb, opts.associate).map_err(|e| format!("Couldn't register Kanade with Windows: {e}"))?;
+        let data = local_data(app).join(APP_ID);
+        if old.is_none() && fs::create_dir_all(&data).is_ok() {
+            let _ = fs::write(data.join("first-run.json"), seed.to_string());
+        }
+    }
+    let manifest = Manifest {
+        version: payload.version.clone(),
+        files: all_files,
+        desktop,
+        start_menu,
+        packs,
+    };
+    fs::write(dir.join(MANIFEST), serde_json::to_vec_pretty(&manifest).unwrap()).map_err(|e| e.to_string())?;
+    emit(app, "finishing", 3, 3, "");
+    Ok(())
+}
+
+fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), String> {
+    let dir = uninstall_dir().ok_or("Kanade's install folder wasn't found.")?;
+    check_not_running(&dir)?;
+    let manifest = read_manifest(&dir).ok_or("Kanade's install record is missing, so nothing was removed.")?;
+    let me = std::env::current_exe().ok();
+
+    emit(app, "finishing", 0, 2, "Shortcuts");
+    if !setup.test {
+        for lnk in [&manifest.desktop, &manifest.start_menu].into_iter().flatten() {
+            let _ = fs::remove_file(lnk);
+        }
+        emit(app, "finishing", 1, 2, "Registry");
+        system::unregister();
+    }
+
+    // Only what the installer put there; anything the user added stays.
+    let total = manifest.files.len() as u64;
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut last = Instant::now() - Duration::from_secs(1);
+    for (i, f) in manifest.files.iter().enumerate() {
+        let p = dir.join(f.replace('/', "\\"));
+        let _ = fs::remove_file(&p);
+        let mut parent = p.parent();
+        while let Some(d) = parent {
+            if d == dir {
+                break;
+            }
+            if !dirs.iter().any(|x| x == d) {
+                dirs.push(d.to_path_buf());
+            }
+            parent = d.parent();
+        }
+        if last.elapsed() >= Duration::from_millis(33) {
+            emit(app, "files", i as u64 + 1, total, f);
+            last = Instant::now();
+            // Removing is near-instant; a short pause lets the farewell animation breathe.
+            std::thread::sleep(Duration::from_millis(4));
+        }
+    }
+    emit(app, "files", total, total, "");
+    // Deepest first, so parents are empty by the time they're reached.
+    dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
+    for d in &dirs {
+        let _ = fs::remove_dir(d);
+    }
+    let _ = fs::remove_file(dir.join(MANIFEST));
+    let _ = fs::remove_file(dir.join("first-run.test.json"));
+    if !keep_data && !setup.test {
+        let _ = fs::remove_dir_all(local_data(app).join(APP_ID));
+    }
+    // This exe and the folder go once the window closes.
+    let mut files = Vec::new();
+    match &me {
+        Some(me) if me.starts_with(&dir) => files.push(me.clone()),
+        _ => {
+            let _ = fs::remove_file(dir.join(UNINSTALLER));
+        }
+    }
+    *setup.cleanup.lock().unwrap() = Some((files, vec![dir]));
+    Ok(())
+}
+
+fn start_job(app: AppHandle, job: impl FnOnce(&AppHandle, &Setup) -> Result<(), String> + Send + 'static) -> Result<(), String> {
+    let setup = app.state::<Setup>();
+    if setup.busy.swap(true, Ordering::SeqCst) {
+        return Err("Setup is already working.".into());
+    }
+    std::thread::spawn(move || {
+        let setup = app.state::<Setup>();
+        let result = job(&app, &setup);
+        setup.busy.store(false, Ordering::SeqCst);
+        let _ = app.emit("finished", Finished { ok: result.is_ok(), error: result.err() });
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn install(app: AppHandle, options: InstallOptions) -> Result<(), String> {
+    start_job(app, move |app, setup| run_install(app, setup, &options))
+}
+
+#[tauri::command]
+fn uninstall(app: AppHandle, keep_data: bool) -> Result<(), String> {
+    start_job(app, move |app, setup| run_uninstall(app, setup, keep_data))
+}
+
+#[tauri::command]
+fn launch(dir: String) -> Result<(), String> {
+    let dir = PathBuf::from(dir);
+    std::process::Command::new(dir.join(APP_EXE)).current_dir(&dir).spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn is_busy(state: State<Setup>) -> bool {
+    state.busy.load(Ordering::SeqCst)
+}
+
+fn setup_test_auto() -> bool {
+    std::env::var("KANADE_SETUP_TEST").is_ok_and(|v| v == "1") && std::env::var("KANADE_SETUP_AUTO").is_ok()
+}
+
+fn main() {
+    let uninstalling = std::env::args().any(|a| a.eq_ignore_ascii_case("--uninstall"));
+    let setup = Setup {
+        mode: if uninstalling { Mode::Uninstall } else { Mode::Install },
+        payload: if uninstalling { None } else { Payload::load() },
+        test: std::env::var("KANADE_SETUP_TEST").is_ok_and(|v| v == "1"),
+        busy: AtomicBool::new(false),
+        cleanup: Mutex::new(None),
+    };
+    // The setup's own browser data goes to a temporary folder, never the install folder.
+    let webview_data = std::env::temp_dir().join("kanade-setup-webview");
+    // KANADE_SETUP_AUTO (test runs only) clicks through every step by itself.
+    let auto = setup_test_auto();
+    let title = if uninstalling { "Uninstall Kanade" } else { "Kanade Setup" };
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .manage(setup)
+        .invoke_handler(tauri::generate_handler![setup_info, free_space, suggest_library, install, uninstall, launch, is_busy])
+        .setup(move |app| {
+            let window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::App(if auto { "index.html?auto=1".into() } else { "index.html".into() }))
+                .title(title)
+                .inner_size(900.0, 560.0)
+                .resizable(false)
+                .maximizable(false)
+                .decorations(false)
+                .shadow(true)
+                .center()
+                .visible(false)
+                .background_color(tauri::window::Color(11, 10, 8, 255))
+                .data_directory(webview_data)
+                .build()?;
+            // The page shows the window once it has painted; this is the fallback.
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(2500));
+                let _ = window.show();
+            });
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while starting Kanade Setup");
+    app.run(move |handle, event| {
+        if let tauri::RunEvent::Exit = event {
+            if let Some((files, dirs)) = handle.state::<Setup>().cleanup.lock().unwrap().take() {
+                system::delete_after_exit(&files, &dirs);
+            }
+        }
+    });
+}
