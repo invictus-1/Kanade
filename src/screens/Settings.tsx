@@ -248,7 +248,7 @@ function AppearanceSection({ settings, update }: Pick<Props, "settings" | "updat
       </Group>
       <Group title="Notes">
         <div className="set-toggles">
-          <K.Toggle label="Note names" description="Write the note name on each falling note" checked={settings.labels} onChange={(v: boolean) => update({ labels: v })} />
+          <K.Toggle label="Note names" description="Name each falling note (C4, F♯3…) and every key" checked={settings.labels} onChange={(v: boolean) => update({ labels: v })} />
         </div>
       </Group>
     </>

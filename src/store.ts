@@ -54,7 +54,7 @@ export type Hands = "none" | "left" | "right" | "both";
 
 export const DEFAULTS: Settings = {
   theme: "noir", piano: "accurate-salamander", volume: 80, folders: [], effects: true, effect: "bloom", intensity: "normal",
-  labels: false, fullKeyboard: false, leadIn: 2, window: 3.2, hands: "none", wait: true,
+  labels: true, fullKeyboard: true, leadIn: 2, window: 3.2, hands: "none", wait: true,
 };
 
 export function loadSettings(): Settings {
@@ -64,7 +64,16 @@ export function loadSettings(): Settings {
     const v = stored<unknown>(k, undefined);
     if (v !== undefined) (legacy as Record<string, unknown>)[k] = v;
   }
-  return { ...DEFAULTS, ...legacy, ...stored<Partial<Settings>>("settings", {}) };
+  const merged = { ...DEFAULTS, ...legacy, ...stored<Partial<Settings>>("settings", {}) };
+  // Version 2 turned on all 88 keys and note names for everyone, once; after that the
+  // player's own choice stands.
+  if (stored<number>("settingsVersion", 1) < 2) {
+    merged.fullKeyboard = true;
+    merged.labels = true;
+    store("settings", merged);
+    store("settingsVersion", 2);
+  }
+  return merged;
 }
 
 export interface Recent { path: string; at: number }

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { K } from "../ds";
 import { preludeNotes, type Library, type SongNote } from "../engine";
-import { Highway, soundingKeys } from "../Highway";
+import { Highway, soundingKeys, type Scrub } from "../Highway";
 import { LEVELS, type Recent } from "../store";
 
 interface Props {
@@ -103,6 +103,8 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
   );
 }
 
+const NO_SCRUB: Scrub = { begin() {}, move() {}, end() {}, wheel() {} };
+
 /** A silent, endlessly looping performance behind the menu. */
 function Backdrop({ active }: { active: boolean }) {
   const { notes, loop, maxDur } = useMemo(() => {
@@ -112,21 +114,25 @@ function Backdrop({ active }: { active: boolean }) {
     for (let r = 0; r < 3; r++) for (const n of base) notes.push({ ...n, s: n.s + r * loop });
     return { notes, loop, maxDur: Math.max(...base.map((n) => n.d)) };
   }, []);
-  const [now, setNow] = useState(loop);
   const t0 = useRef(performance.now());
+  const getNow = useCallback(() => loop + (((performance.now() - t0.current) / 1000) * 0.9) % loop, [loop]);
+  const [pressed, setPressed] = useState<Record<number, "left" | "right">>({});
   const [h, setH] = useState(600);
   const ref = useRef<HTMLDivElement>(null);
 
+  // Only the keys need React, and only when they change; the notes draw themselves.
   useEffect(() => {
     if (!active) return;
-    let raf = 0;
+    let raf = 0, sig = "";
     const tick = () => {
-      setNow(loop + (((performance.now() - t0.current) / 1000) * 0.9) % loop);
+      const keys = soundingKeys(notes, maxDur, getNow());
+      const next = Object.keys(keys).join(",");
+      if (next !== sig) { sig = next; setPressed(keys); }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [active, loop]);
+  }, [active, notes, maxDur, getNow]);
 
   useEffect(() => {
     const el = ref.current;
@@ -140,8 +146,8 @@ function Backdrop({ active }: { active: boolean }) {
   return (
     <div className="home-backdrop" ref={ref} aria-hidden>
       <div className="kd-highway home-hw">
-        <Highway notes={notes} maxDur={maxDur} now={now} from={36} to={95} windowSec={4.5} height={Math.max(200, h - keyH)} labels={false} />
-        <K.Keyboard low={36} high={95} pressed={soundingKeys(notes, maxDur, now)} height={keyH} effect="bloom" intensity="subtle" labels="none" label="" />
+        <Highway notes={notes} getNow={getNow} from={36} to={95} windowSec={4.5} height={Math.max(200, h - keyH)} labels={false} scrub={NO_SCRUB} />
+        <K.Keyboard low={36} high={95} pressed={pressed} height={keyH} effect="bloom" intensity="subtle" labels="none" label="" />
       </div>
     </div>
   );

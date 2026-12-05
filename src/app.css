@@ -1,3 +1,6 @@
+/* Thin scrollbars in the theme's colours instead of the light system ones. */
+* { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink-faint) 55%, transparent) transparent; }
+
 /* Kanade. Everything visual comes from the design system tokens. */
 
 html, body, #root { height: 100%; margin: 0; }
@@ -91,7 +94,12 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .lib-actions { display: flex; align-items: center; gap: var(--space-2); }
 
 /* ---------- library ---------- */
-.lib-body { display: grid; grid-template-columns: 236px minmax(0, 1fr) 340px; gap: var(--space-4); min-height: 0; }
+.lib-body { position: relative; display: grid; grid-template-columns: var(--side-w, 260px) minmax(0, 1fr) 340px; gap: var(--space-4); min-height: 0; }
+/* The handle between the folder panel and the songs. */
+.side-resize { position: absolute; top: 0; bottom: 0; left: calc(var(--side-w, 260px) + 2px); width: 12px; z-index: 3; cursor: col-resize; touch-action: none; }
+.side-resize::after { content: ''; position: absolute; top: 8px; bottom: 8px; left: 5px; width: 2px; border-radius: 1px; background: var(--gold); opacity: 0; transition: opacity var(--dur-quick); }
+.side-resize:hover::after, .side-resize:active::after, .side-resize:focus-visible::after { opacity: 0.8; }
+.side-resize:focus-visible { outline: none; }
 .lib-side { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: auto; padding-right: 4px; animation: kd-rise-in var(--dur-glide) 60ms var(--ease-glide) both; }
 .side-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; text-align: left; color: var(--ink-muted); font-weight: 600; box-sizing: border-box; transition: background-color var(--dur-quick) var(--ease-quick), color var(--dur-quick) var(--ease-quick); }
 .side-item > span:not(.side-count) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -122,6 +130,12 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .lib-title { margin: 0; font: 400 36px/40px var(--font-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: kd-rise-in var(--dur-glide) var(--ease-glide) both; }
 .lib-count { font-size: 12px; margin-top: 2px; }
 .lib-tools { display: flex; align-items: center; gap: var(--space-3); }
+.sort-ctl { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: var(--radius-pill); background: var(--surface-sunken); border: 1px solid var(--line); }
+.sort-ctl button { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 11px; border: 0; border-radius: var(--radius-pill); background: none; cursor: pointer; font: 600 12px/1 var(--font-sans); color: var(--ink-muted); transition: background-color var(--dur-quick), color var(--dur-quick); }
+.sort-ctl button:hover { color: var(--ink); }
+.sort-ctl button.is-on { background: var(--surface-raised); color: var(--ink); box-shadow: var(--shadow-sm); }
+.sort-arrow { color: var(--gold-ink); transition: transform var(--dur-smooth) var(--ease-spring); }
+.sort-arrow.is-down { transform: rotate(180deg); }
 .level-filter { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: var(--radius-pill); background: var(--surface-sunken); border: 1px solid var(--line); }
 .level-filter button { height: 26px; padding: 0 10px; border: 0; border-radius: var(--radius-pill); background: none; cursor: pointer; font: 600 12px/1 var(--font-sans); color: var(--ink-muted); transition: background-color var(--dur-quick) var(--ease-quick), color var(--dur-quick) var(--ease-quick); }
 .level-filter button.is-on { background: var(--surface-raised); color: var(--ink); box-shadow: var(--shadow-sm); }
@@ -182,6 +196,14 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .roll { position: relative; height: 110px; border-radius: var(--radius-sm); background: var(--lane); border: 1px solid var(--line); overflow: hidden; }
 .roll canvas { width: 100%; height: 100%; display: block; opacity: 0; transition: opacity var(--dur-glide) var(--ease-glide); }
 .roll.is-ready canvas { opacity: 1; }
+.roll { cursor: pointer; }
+.roll-head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--ink); box-shadow: 0 0 8px var(--gold); pointer-events: none; transition: left 120ms linear; }
+.song-row.is-listening .row-title { color: var(--gold-ink); }
+.eq { display: inline-flex; align-items: flex-end; gap: 2px; height: 11px; margin-right: 7px; vertical-align: -1px; }
+.eq i { width: 2px; height: 100%; border-radius: 1px; background: var(--gold); animation: eq 0.9s ease-in-out infinite; transform-origin: bottom; }
+.eq i:nth-child(2) { animation-delay: -0.3s; }
+.eq i:nth-child(3) { animation-delay: -0.6s; }
+@keyframes eq { 0%, 100% { transform: scaleY(0.3); } 50% { transform: scaleY(1); } }
 .roll-hard { position: absolute; top: 0; bottom: 0; min-width: 3px; background: color-mix(in srgb, var(--gold) 22%, transparent); border-left: 1px solid var(--gold); border-right: 1px solid var(--gold); }
 .detail-actions { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
 .detail-level { display: flex; align-items: baseline; justify-content: space-between; padding-top: var(--space-2); border-top: 1px solid var(--line); }
@@ -279,8 +301,11 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .stage { position: relative; min-height: 0; display: flex; }
 .hw { flex: 1; min-height: 0; animation: kd-rise-in var(--dur-glide) var(--ease-glide) both; box-shadow: var(--shadow-md); border: 1px solid var(--line); }
 .hw-lane { flex: none; }
-.hw .kd-note { transition: none; will-change: bottom, height; }
-.keys { touch-action: none; cursor: pointer; }
+.hw-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
+.hw-canvas:active { cursor: grabbing; }
+.black-names { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+.black-names span { position: absolute; transform: translateX(-50%); font: 700 9px/12px var(--font-sans); color: var(--key-white); opacity: 0.8; }
+.keys { position: relative; touch-action: none; cursor: pointer; }
 .hw .keys .kd-keyboard { border-radius: 0; }
 
 .dropzone {
@@ -351,7 +376,7 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .toast-in { pointer-events: auto; animation: kd-rise-in var(--dur-glide) var(--ease-spring, var(--ease-glide)) both; }
 
 @media (max-width: 1180px) {
-  .lib-body { grid-template-columns: 210px minmax(0, 1fr) 300px; }
+  .lib-body { grid-template-columns: var(--side-w, 210px) minmax(0, 1fr) 300px; }
   .song-row { grid-template-columns: 36px minmax(0, 1fr) 110px 20px 46px 30px; }
   .row-level .lvl { display: none; }
 }

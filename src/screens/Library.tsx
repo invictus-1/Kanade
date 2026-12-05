@@ -3,15 +3,26 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { K } from "../ds";
 import { engine, inTauri, type Difficulty, type FolderSuggestion, type Library as LibraryData, type Song, type SongInfo } from "../engine";
 import { fmtTime, noteName } from "../keys";
-import { fmtDuration, LEVELS, type ProgressMap, type Recent, type SongProgress } from "../store";
+import { fmtDuration, LEVELS, useStored, type ProgressMap, type Recent, type SongProgress } from "../store";
 import type { Toast } from "../App";
 
 type Scope = { kind: "all" } | { kind: "recent" } | { kind: "fav" } | { kind: "folder"; root: string; folder: string };
 type Sort = "name" | "level" | "length" | "newest";
 
 /** Where the user is in the library; kept by the app so it survives a trip to the player. */
-export interface LibraryView { scope: Scope; query: string; sort: Sort; level: number; selected: string | null; open: Record<string, boolean> }
-export const LIBRARY_VIEW: LibraryView = { scope: { kind: "all" }, query: "", sort: "name", level: 0, selected: null, open: {} };
+export interface LibraryView { scope: Scope; query: string; sort: Sort; /** Reverse of the sort's natural order. */ desc?: boolean; level: number; selected: string | null; open: Record<string, boolean> }
+export const LIBRARY_VIEW: LibraryView = { scope: { kind: "all" }, query: "", sort: "name", desc: false, level: 0, selected: null, open: {} };
+
+/** Each sort's natural order and what clicking it again gives. */
+const SORTS: { value: Sort; label: string; up: string; down: string }[] = [
+  { value: "name", label: "Name", up: "A to Z", down: "Z to A" },
+  { value: "level", label: "Level", up: "Easiest first", down: "Hardest first" },
+  { value: "length", label: "Length", up: "Shortest first", down: "Longest first" },
+  { value: "newest", label: "Added", up: "Newest first", down: "Oldest first" },
+];
+
+/** A song playing in the library before it's opened. */
+interface Preview { path: string; at: number; duration: number }
 type Setter<T> = (v: T | ((old: T) => T)) => void;
 
 interface Props {
@@ -69,12 +80,13 @@ const findNode = (tree: FolderNode[], root: string, folder: string): FolderNode 
 /** Case- and accent-insensitive text for search. */
 const fold = (s: string) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-export function Library({ active, library, scanning, folders, suggestions, favourites, recents, progress, current, view, setView, onBack, onOpen, onToggleFavourite, onSettings, onAddFolders }: Props) {
+export function Library({ active, library, scanning, folders, suggestions, favourites, recents, progress, current, view, setView, onBack, onOpen: openSong, onToggleFavourite, onSettings, onAddFolders, toast }: Props) {
   const { scope, query, sort, level, open: open_ } = view;
+  const desc = !!view.desc;
   const selected = view.selected ?? current;
   const field = <K extends keyof LibraryView>(k: K): Setter<LibraryView[K]> => (v) =>
     setView((old) => ({ ...old, [k]: typeof v === "function" ? (v as (o: LibraryView[K]) => LibraryView[K])(old[k]) : v }));
-  const setScope = field("scope"), setQuery = field("query"), setSort = field("sort"), setLevel = field("level"), setSelected = field("selected"), setOpen = field("open");
+  const setScope = field("scope"), setQuery = field("query"), setLevel = field("level"), setSelected = field("selected"), setOpen = field("open");
   const searchRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -110,8 +122,61 @@ export function Library({ active, library, scanning, folders, suggestions, favou
       length: (a, b) => a.duration - b.duration,
       newest: (a, b) => b.modified - a.modified,
     };
-    return [...list].sort(by[sort]);
-  }, [library, searching, query, scope, recents, favourites, byPath, level, sort]);
+    const dir = desc ? -1 : 1;
+    return [...list].sort((a, b) => dir * by[sort](a, b));
+  }, [library, searching, query, scope, recents, favourites, byPath, level, sort, desc]);
+
+  // ---------- listening before opening ----------
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const previewRef = useRef<Preview | null>(null);
+  previewRef.current = preview;
+  const stopPreview = useCallback(() => {
+    if (!previewRef.current) return;
+    previewRef.current = null;
+    setPreview(null);
+    engine.pause().catch(() => {});
+  }, []);
+  const startPreview = useCallback(async (path: string, at?: number) => {
+    try {
+      const s = await engine.openSong(path);
+      // Both hands, no waiting, no loop: just the music.
+      await engine.setPractice({ left: false, right: false, wait: false });
+      await engine.setLoop(null, null);
+      const start = Math.max(0, Math.min(s.duration - 1, at ?? (s.notes[0]?.s ?? 0) - 0.2));
+      await engine.seek(start);
+      await engine.play();
+      setPreview({ path, at: start, duration: s.duration });
+    } catch (e) {
+      setPreview(null);
+      toast({ tone: "miss", title: "Couldn't play that file", message: String(e) }, 6000);
+    }
+  }, [toast]);
+  const onOpen = useCallback((path: string, at?: number, loop?: [number, number]) => {
+    if (previewRef.current) {
+      previewRef.current = null;
+      setPreview(null);
+      engine.pause().catch(() => {});
+    }
+    openSong(path, at, loop);
+  }, [openSong]);
+  // The playhead follows the engine; the preview ends with the song or when the library is left.
+  useEffect(() => {
+    if (!preview) return;
+    const id = setInterval(async () => {
+      const st = await engine.status().catch(() => null);
+      if (!st || !previewRef.current) return;
+      if (st.finished || !st.playing) return stopPreview();
+      setPreview((p) => (p ? { ...p, at: st.position } : p));
+    }, 120);
+    return () => clearInterval(id);
+  }, [preview?.path, stopPreview]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!active) stopPreview(); }, [active, stopPreview]);
+  useEffect(() => () => stopPreview(), [stopPreview]);
+
+  // Choosing another song ends the preview of the last one.
+  useEffect(() => {
+    if (preview && selected && preview.path !== selected) stopPreview();
+  }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const subfolders = !searching && node ? node.children : [];
   const showFolder = searching || scope.kind !== "folder";
@@ -148,10 +213,15 @@ export function Library({ active, library, scanning, folders, suggestions, favou
       if (e.code === "PageDown") return e.preventDefault(), moveSel(10);
       if (e.code === "PageUp") return e.preventDefault(), moveSel(-10);
       if (e.code === "Enter" && selected && (inSearch || !(e.target instanceof HTMLButtonElement))) return e.preventDefault(), onOpen(selected);
+      // Space listens to the selected song (or stops it).
+      if (e.code === "Space" && selected && !inSearch && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLButtonElement)) {
+        e.preventDefault();
+        return previewRef.current?.path === selected ? stopPreview() : void startPreview(selected);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, query, scope, selected, moveSel, onBack, onOpen]);
+  }, [active, query, scope, selected, moveSel, onBack, onOpen, startPreview, stopPreview]);
 
   const openFolder = (root: string, folder: string) => {
     setQuery("");
@@ -170,6 +240,18 @@ export function Library({ active, library, scanning, folders, suggestions, favou
     if (!inTauri) return onOpen(library?.songs[0]?.path ?? "preview://prelude");
     const path = await open({ multiple: false, directory: false, filters: [{ name: "MIDI files", extensions: ["mid", "midi", "kar"] }] });
     if (typeof path === "string") onOpen(path);
+  };
+
+  // The folder panel can be dragged wider or narrower; the width is remembered.
+  const [sideW, setSideW] = useStored("sideWidth", 260);
+  const sideDrag = useRef<{ x: number; w: number } | null>(null);
+  const onSideHandle = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.type === "pointerdown") {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      sideDrag.current = { x: e.clientX, w: sideW };
+    } else if (e.type === "pointermove" && sideDrag.current) {
+      setSideW(Math.round(Math.max(180, Math.min(560, sideDrag.current.w + e.clientX - sideDrag.current.x))));
+    } else if (e.type === "pointerup" || e.type === "pointercancel") sideDrag.current = null;
   };
 
   const title = searching ? "Search" : scope.kind === "recent" ? "Recently played" : scope.kind === "fav" ? "Favourites" : scope.kind === "folder" ? node?.name ?? "Folder" : "All songs";
@@ -196,7 +278,14 @@ export function Library({ active, library, scanning, folders, suggestions, favou
       {empty ? (
         <Welcome suggestions={suggestions} onAdd={onAddFolders} onChoose={addFolder} />
       ) : (
-        <div className="lib-body">
+        <div className="lib-body" style={{ "--side-w": sideW + "px" } as React.CSSProperties}>
+          <div
+            className="side-resize" role="separator" aria-orientation="vertical" aria-label="Resize the folder panel" aria-valuenow={sideW} aria-valuemin={180} aria-valuemax={560} tabIndex={0}
+            title="Drag to resize · double-click to reset"
+            onPointerDown={onSideHandle} onPointerMove={onSideHandle} onPointerUp={onSideHandle} onPointerCancel={onSideHandle}
+            onDoubleClick={() => setSideW(260)}
+            onKeyDown={(e) => { if (e.key === "ArrowLeft") setSideW(Math.max(180, sideW - 20)); if (e.key === "ArrowRight") setSideW(Math.min(560, sideW + 20)); }}
+          />
           <aside className="lib-side" aria-label="Library sections">
             <SideItem icon="library" label="All songs" count={library?.songs.length} on={!searching && scope.kind === "all"} onClick={() => { setQuery(""); setScope({ kind: "all" }); }} />
             <SideItem icon="hourglass" label="Recently played" count={recents.filter((r) => byPath.has(r.path)).length} on={!searching && scope.kind === "recent"} onClick={() => { setQuery(""); setScope({ kind: "recent" }); }} />
@@ -233,7 +322,18 @@ export function Library({ active, library, scanning, folders, suggestions, favou
               </div>
               <div className="lib-tools">
                 <LevelFilter value={level} onChange={setLevel} />
-                <K.SegmentedControl size="sm" label="Sort by" value={sort} onChange={(v: string) => setSort(v as Sort)} options={[{ value: "name", label: "Name" }, { value: "level", label: "Level" }, { value: "length", label: "Length" }, { value: "newest", label: "Newest" }]} />
+                <div className="sort-ctl" role="group" aria-label="Sort by (click again to reverse)">
+                  {SORTS.map((o) => {
+                    const on = sort === o.value;
+                    return (
+                      <button key={o.value} className={on ? "is-on" : ""} aria-pressed={on} title={on ? `${desc ? o.down : o.up} · click to reverse` : o.up}
+                        onClick={() => setView((v) => (v.sort === o.value ? { ...v, desc: !v.desc } : { ...v, sort: o.value, desc: false }))}>
+                        {o.label}
+                        {on ? <svg className={"sort-arrow" + (desc ? " is-down" : "")} width="10" height="10" viewBox="0 0 10 10" aria-hidden><path d="M5 8V2M2.5 4.5 5 2l2.5 2.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg> : null}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
@@ -246,10 +346,10 @@ export function Library({ active, library, scanning, folders, suggestions, favou
                 </div>
               ) : null}
               {songs.length ? (
-                <div className="song-list" role="listbox" aria-label="Songs" key={title + level + sort}>
+                <div className="song-list" role="listbox" aria-label="Songs" key={title + level + sort + desc}>
                   {songs.map((s, i) => (
                     <SongRowItem
-                      key={s.path} song={s} index={i} selected={s.path === selected} playing={s.path === current}
+                      key={s.path} song={s} index={i} selected={s.path === selected} playing={s.path === current} listening={preview?.path === s.path}
                       favourite={favourites.includes(s.path)} showFolder={showFolder} progress={progress[s.path]}
                       onSelect={() => setSelected(s.path)} onOpen={() => onOpen(s.path)} onFavourite={() => onToggleFavourite(s.path)}
                     />
@@ -263,7 +363,8 @@ export function Library({ active, library, scanning, folders, suggestions, favou
             </div>
           </section>
 
-          <Detail song={sel} progress={sel ? progress[sel.path] : undefined} favourite={!!sel && favourites.includes(sel.path)} onOpen={onOpen} onFavourite={onToggleFavourite} />
+          <Detail song={sel} progress={sel ? progress[sel.path] : undefined} favourite={!!sel && favourites.includes(sel.path)} onOpen={onOpen} onFavourite={onToggleFavourite}
+            preview={preview && sel && preview.path === sel.path ? preview : null} onListen={startPreview} onStopListening={stopPreview} />
         </div>
       )}
     </div>
@@ -298,7 +399,7 @@ function TreeNode({ node, depth, scope, searching, open, setOpen, onPick }: {
   const on = !searching && scope.kind === "folder" && scope.root === node.root && scope.folder === node.folder;
   return (
     <div className="tree-node">
-      <div className={"side-item tree-item" + (on ? " is-on" : "")} style={{ paddingLeft: 8 + depth * 14 }}>
+      <div className={"side-item tree-item" + (on ? " is-on" : "")} style={{ paddingLeft: 4 + depth * 12 }}>
         {node.children.length ? (
           <button className={"tree-twist" + (isOpen ? " is-open" : "")} aria-label={isOpen ? "Collapse" : "Expand"} aria-expanded={isOpen} onClick={() => setOpen((o) => ({ ...o, [id]: !isOpen }))}>
             <K.Icon name="chevron-right" size={14} />
@@ -358,13 +459,13 @@ function LevelFilter({ value, onChange }: { value: number; onChange: (v: number)
   );
 }
 
-const SongRowItem = memo(function SongRowItem({ song, index, selected, playing, favourite, showFolder, progress, onSelect, onOpen, onFavourite }: {
-  song: SongInfo; index: number; selected: boolean; playing: boolean; favourite: boolean; showFolder: boolean; progress?: SongProgress;
+const SongRowItem = memo(function SongRowItem({ song, index, selected, playing, listening, favourite, showFolder, progress, onSelect, onOpen, onFavourite }: {
+  song: SongInfo; index: number; selected: boolean; playing: boolean; listening: boolean; favourite: boolean; showFolder: boolean; progress?: SongProgress;
   onSelect: () => void; onOpen: () => void; onFavourite: () => void;
 }) {
   return (
     <div
-      className={"song-row" + (selected ? " is-sel" : "") + (playing ? " is-playing" : "")}
+      className={"song-row" + (selected ? " is-sel" : "") + (playing ? " is-playing" : "") + (listening ? " is-listening" : "")}
       role="option"
       aria-selected={selected}
       data-path={song.path}
@@ -376,7 +477,7 @@ const SongRowItem = memo(function SongRowItem({ song, index, selected, playing, 
         <K.Icon name="play" size={16} />
       </button>
       <div className="row-text">
-        <div className="row-title">{song.title}</div>
+        <div className="row-title">{listening ? <span className="eq" aria-label="Listening"><i /><i /><i /></span> : null}{song.title}</div>
         <div className="row-sub">
           {song.subtitle ? <span className="row-subtitle">{song.subtitle}</span> : null}
           {showFolder && song.folder ? <span className="row-folder">{song.folder.split("/").pop()}</span> : null}
@@ -432,8 +533,9 @@ const ASPECTS: { key: keyof Difficulty; label: string; about: string }[] = [
 
 const INTERVALS = ["unison", "minor 2nd", "2nd", "minor 3rd", "3rd", "4th", "tritone", "5th", "minor 6th", "6th", "minor 7th", "7th", "octave", "minor 9th", "9th", "minor 10th", "10th"];
 
-function Detail({ song, progress, favourite, onOpen, onFavourite }: {
+function Detail({ song, progress, favourite, onOpen, onFavourite, preview, onListen, onStopListening }: {
   song: SongInfo | null; progress?: SongProgress; favourite: boolean; onOpen: (path: string, at?: number, loop?: [number, number]) => void; onFavourite: (path: string) => void;
+  preview: Preview | null; onListen: (path: string, at?: number) => void; onStopListening: () => void;
 }) {
   const [full, setFull] = useState<Song | null>(null);
   const cache = useRef(new Map<string, Song>());
@@ -474,10 +576,13 @@ function Detail({ song, progress, favourite, onOpen, onFavourite }: {
           {song.folder ? <div className="detail-folder kd-muted"><K.Icon name="folder" size={14} /> {song.folder.replace(/\//g, " › ")}</div> : null}
         </div>
 
-        <Roll song={full} info={song} />
+        <Roll song={full} info={song} playhead={preview ? preview.at : null} onPick={(t) => onListen(song.path, t)} />
 
         <div className="detail-actions">
           <K.Button variant="primary" size="lg" icon="play" onClick={() => onOpen(song.path)}>Play</K.Button>
+          <K.Button variant="secondary" size="lg" icon={preview ? "stop" : "headphones"} onClick={() => (preview ? onStopListening() : onListen(song.path))} title={preview ? "Stop listening (Space)" : "Listen without opening (Space) · click the overview to start anywhere"}>
+            {preview ? "Stop" : "Listen"}
+          </K.Button>
           {d.level >= 3 ? (
             <K.Button variant="secondary" size="lg" icon="loop" onClick={() => onOpen(song.path, Math.max(0, d.hardestAt - 1), [Math.max(0, d.hardestAt - 1), Math.min(song.duration, d.hardestAt + 5)])} title="Loop the most demanding passage">
               Hardest part · {fmtTime(d.hardestAt)}
@@ -538,7 +643,7 @@ function Progress({ progress: p }: { progress?: SongProgress }) {
 }
 
 /** The whole song at a glance: time across, pitch up, coloured by hand. */
-function Roll({ song, info }: { song: Song | null; info: SongInfo }) {
+function Roll({ song, info, playhead, onPick }: { song: Song | null; info: SongInfo; playhead: number | null; onPick: (t: number) => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = ref.current;
@@ -565,8 +670,16 @@ function Roll({ song, info }: { song: Song | null; info: SongInfo }) {
   }, [song]);
   const d = info.difficulty;
   return (
-    <div className={"roll" + (song ? " is-ready" : "")}>
+    <div
+      className={"roll" + (song ? " is-ready" : "")}
+      title="Click to listen from here"
+      onClick={(e) => {
+        const r = e.currentTarget.getBoundingClientRect();
+        onPick(Math.max(0, ((e.clientX - r.left) / r.width) * info.duration));
+      }}
+    >
       <canvas ref={ref} aria-label="Overview of the whole song" />
+      {playhead != null ? <span className="roll-head" style={{ left: (Math.max(0, playhead) / Math.max(1, info.duration)) * 100 + "%" }} /> : null}
       {d.level >= 3 ? <span className="roll-hard" style={{ left: (d.hardestAt / info.duration) * 100 + "%", width: (4 / Math.max(1, info.duration)) * 100 + "%" }} /> : null}
     </div>
   );
