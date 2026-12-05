@@ -10,8 +10,16 @@ type Scope = { kind: "all" } | { kind: "recent" } | { kind: "fav" } | { kind: "f
 type Sort = "name" | "level" | "length" | "newest";
 
 /** Where the user is in the library; kept by the app so it survives a trip to the player. */
-export interface LibraryView { scope: Scope; query: string; sort: Sort; /** Reverse of the sort's natural order. */ desc?: boolean; level: number; selected: string | null; open: Record<string, boolean> }
-export const LIBRARY_VIEW: LibraryView = { scope: { kind: "all" }, query: "", sort: "name", desc: false, level: 0, selected: null, open: {} };
+export interface LibraryView {
+  scope: Scope; query: string; sort: Sort; /** Reverse of the sort's natural order. */ desc?: boolean; level: number; selected: string | null; open: Record<string, boolean>;
+  /** In a folder with subfolders: every song inside, as one list, instead of the folder tiles. */
+  flat?: boolean;
+}
+export const LIBRARY_VIEW: LibraryView = { scope: { kind: "all" }, query: "", sort: "name", desc: false, level: 0, selected: null, open: {}, flat: false };
+
+interface FolderStats { n: number; score: number; duration: number; newest: number }
+const NO_STATS: FolderStats = { n: 0, score: 0, duration: 0, newest: 0 };
+const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
 
 /** Each sort's natural order and what clicking it again gives. */
 const SORTS: { value: Sort; label: string; up: string; down: string }[] = [
@@ -100,6 +108,26 @@ export function Library({ active, library, scanning, folders, suggestions, favou
 
   const node = scope.kind === "folder" ? findNode(tree, scope.root, scope.folder) : null;
   const searching = query.trim().length > 0;
+  const flat = !!view.flat && !searching && !!node?.children.length;
+
+  // Each folder's songs counted with its subfolders' songs: for sorting and describing the tiles.
+  const folderStats = useMemo(() => {
+    const m = new Map<string, FolderStats>();
+    for (const s of library?.songs ?? []) {
+      const parts = s.folder ? s.folder.split("/") : [];
+      for (let i = 0; i <= parts.length; i++) {
+        const key = s.root + "|" + parts.slice(0, i).join("/");
+        const st = m.get(key) ?? { ...NO_STATS };
+        st.n++;
+        st.score += s.difficulty.score;
+        st.duration += s.duration;
+        st.newest = Math.max(st.newest, s.modified);
+        m.set(key, st);
+      }
+    }
+    return m;
+  }, [library]);
+  const statsOf = useCallback((f: FolderNode) => folderStats.get(f.root + "|" + f.folder) ?? NO_STATS, [folderStats]);
 
   const songs = useMemo(() => {
     if (!library) return [];
@@ -112,19 +140,22 @@ export function Library({ active, library, scanning, folders, suggestions, favou
       });
     } else if (scope.kind === "recent") list = recents.map((r) => byPath.get(r.path)).filter((s): s is SongInfo => !!s);
     else if (scope.kind === "fav") list = favourites.map((p) => byPath.get(p)).filter((s): s is SongInfo => !!s);
-    else if (scope.kind === "folder") list = library.songs.filter((s) => s.root === scope.root && s.folder === scope.folder);
+    else if (scope.kind === "folder" && flat) {
+      const prefix = scope.folder + "/";
+      list = library.songs.filter((s) => s.root === scope.root && (!scope.folder || s.folder === scope.folder || s.folder.startsWith(prefix)));
+    } else if (scope.kind === "folder") list = library.songs.filter((s) => s.root === scope.root && s.folder === scope.folder);
     else list = library.songs;
     if (level) list = list.filter((s) => s.difficulty.level === level);
     if (scope.kind === "recent" && !searching) return list;
     const by: Record<Sort, (a: SongInfo, b: SongInfo) => number> = {
-      name: (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: "base" }),
+      name: (a, b) => byName(a.title, b.title),
       level: (a, b) => a.difficulty.score - b.difficulty.score,
       length: (a, b) => a.duration - b.duration,
       newest: (a, b) => b.modified - a.modified,
     };
     const dir = desc ? -1 : 1;
     return [...list].sort((a, b) => dir * by[sort](a, b));
-  }, [library, searching, query, scope, recents, favourites, byPath, level, sort, desc]);
+  }, [library, searching, query, scope, recents, favourites, byPath, level, sort, desc, flat]);
 
   // ---------- listening before opening ----------
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -178,8 +209,20 @@ export function Library({ active, library, scanning, folders, suggestions, favou
     if (preview && selected && preview.path !== selected) stopPreview();
   }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const subfolders = !searching && node ? node.children : [];
-  const showFolder = searching || scope.kind !== "folder";
+  // The folder tiles follow the same sort as the songs.
+  const subfolders = useMemo(() => {
+    if (searching || !node || flat) return [];
+    const avg = (f: FolderNode) => statsOf(f).score / Math.max(1, statsOf(f).n);
+    const by: Record<Sort, (a: FolderNode, b: FolderNode) => number> = {
+      name: (a, b) => byName(a.name, b.name),
+      level: (a, b) => avg(a) - avg(b),
+      length: (a, b) => statsOf(a).duration - statsOf(b).duration,
+      newest: (a, b) => statsOf(b).newest - statsOf(a).newest,
+    };
+    const dir = desc ? -1 : 1;
+    return [...node.children].sort((a, b) => dir * by[sort](a, b) || byName(a.name, b.name));
+  }, [searching, node, flat, statsOf, sort, desc]);
+  const showFolder = searching || scope.kind !== "folder" || flat;
   const sel = selected ? byPath.get(selected) ?? null : null;
 
   // Keep a selection inside the visible list.
@@ -316,11 +359,16 @@ export function Library({ active, library, scanning, folders, suggestions, favou
                 ) : null}
                 <h2 className="lib-title" key={title + (searching ? "" : JSON.stringify(scope))}>{title}</h2>
                 <div className="lib-count kd-muted">
-                  {scanning && !library ? "Reading your library…" : `${songs.length.toLocaleString("en-US")} ${songs.length === 1 ? "song" : "songs"}`}
-                  {subfolders.length ? ` · ${subfolders.length} ${subfolders.length === 1 ? "folder" : "folders"}` : ""}
+                  {scanning && !library ? "Reading your library…" : `${(subfolders.length && node ? node.count : songs.length).toLocaleString("en-US")} ${(subfolders.length && node ? node.count : songs.length) === 1 ? "song" : "songs"}`}
+                  {node?.children.length && !searching ? ` · ${node.children.length} ${node.children.length === 1 ? "folder" : "folders"}` : ""}
+                  {flat ? " · subfolders included" : ""}
                 </div>
               </div>
               <div className="lib-tools">
+                {node?.children.length && !searching ? (
+                  <K.SegmentedControl size="sm" label="Show" value={flat ? "all" : "folders"} onChange={(v: string) => setView((o) => ({ ...o, flat: v === "all" }))}
+                    options={[{ value: "folders", label: "Folders" }, { value: "all", label: "All songs" }]} />
+                ) : null}
                 <LevelFilter value={level} onChange={setLevel} />
                 <div className="sort-ctl" role="group" aria-label="Sort by (click again to reverse)">
                   {SORTS.map((o) => {
@@ -341,12 +389,12 @@ export function Library({ active, library, scanning, folders, suggestions, favou
               {subfolders.length ? (
                 <div className="folder-grid">
                   {subfolders.map((f, i) => (
-                    <FolderTile key={f.folder} node={f} songs={library?.songs ?? []} index={i} onOpen={() => openFolder(f.root, f.folder)} />
+                    <FolderTile key={f.folder} node={f} songs={library?.songs ?? []} duration={statsOf(f).duration} index={i} onOpen={() => openFolder(f.root, f.folder)} />
                   ))}
                 </div>
               ) : null}
               {songs.length ? (
-                <div className="song-list" role="listbox" aria-label="Songs" key={title + level + sort + desc}>
+                <div className="song-list" role="listbox" aria-label="Songs" key={title + level + sort + desc + flat}>
                   {songs.map((s, i) => (
                     <SongRowItem
                       key={s.path} song={s} index={i} selected={s.path === selected} playing={s.path === current} listening={preview?.path === s.path}
@@ -422,7 +470,7 @@ function TreeNode({ node, depth, scope, searching, open, setOpen, onPick }: {
   );
 }
 
-function FolderTile({ node, songs, index, onOpen }: { node: FolderNode; songs: SongInfo[]; index: number; onOpen: () => void }) {
+function FolderTile({ node, songs, duration, index, onOpen }: { node: FolderNode; songs: SongInfo[]; duration: number; index: number; onOpen: () => void }) {
   // How the folder's songs spread across the five levels.
   const spread = useMemo(() => {
     const c = [0, 0, 0, 0, 0];
@@ -436,7 +484,7 @@ function FolderTile({ node, songs, index, onOpen }: { node: FolderNode; songs: S
       <span className="folder-icon"><K.Icon name="folder" size={22} /></span>
       <span className="folder-name">{node.name}</span>
       <span className="folder-meta kd-muted">
-        {node.count} {node.count === 1 ? "song" : "songs"}
+        {node.count} {node.count === 1 ? "song" : "songs"}{duration ? ` · ${fmtDuration(duration)}` : ""}
         {node.children.length ? ` · ${node.children.length} ${node.children.length === 1 ? "folder" : "folders"}` : ""}
       </span>
       <span className="folder-spread" aria-label="Songs by level">

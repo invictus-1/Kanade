@@ -50,13 +50,15 @@ export interface Settings {
   wait: boolean;
   /** Look for a newer release on GitHub when Kanade starts (at most once a day). */
   checkUpdates: boolean;
+  /** Size of the note names on the falling notes and keys, in percent. */
+  noteSize: number;
 }
 
 export type Hands = "none" | "left" | "right" | "both";
 
 export const DEFAULTS: Settings = {
   theme: "noir", piano: "accurate-salamander", volume: 80, folders: [], effects: true, effect: "bloom", intensity: "normal",
-  labels: true, fullKeyboard: true, leadIn: 2, window: 3.2, hands: "none", wait: true, checkUpdates: true,
+  labels: true, fullKeyboard: true, leadIn: 2, window: 3.2, hands: "none", wait: true, checkUpdates: true, noteSize: 100,
 };
 
 export function loadSettings(): Settings {

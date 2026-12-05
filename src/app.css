@@ -102,7 +102,7 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .side-resize:focus-visible { outline: none; }
 .lib-side { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: auto; padding-right: 4px; animation: kd-rise-in var(--dur-glide) 60ms var(--ease-glide) both; }
 .side-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; text-align: left; color: var(--ink-muted); font-weight: 600; box-sizing: border-box; transition: background-color var(--dur-quick) var(--ease-quick), color var(--dur-quick) var(--ease-quick); }
-.side-item > span:not(.side-count) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-item > span:not(.side-count):not(.tree-twist) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side-item:hover { background: var(--surface); color: var(--ink); }
 .side-item.is-on { background: var(--gold-soft); color: var(--ink); }
 .side-item.is-on .kd-icon { color: var(--gold-ink); }
@@ -129,7 +129,7 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .crumbs button:hover { color: var(--gold-ink); }
 .lib-title { margin: 0; font: 400 36px/40px var(--font-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; animation: kd-rise-in var(--dur-glide) var(--ease-glide) both; }
 .lib-count { font-size: 12px; margin-top: 2px; }
-.lib-tools { display: flex; align-items: center; gap: var(--space-3); }
+.lib-tools { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; justify-content: flex-end; }
 .sort-ctl { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: var(--radius-pill); background: var(--surface-sunken); border: 1px solid var(--line); }
 .sort-ctl button { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 11px; border: 0; border-radius: var(--radius-pill); background: none; cursor: pointer; font: 600 12px/1 var(--font-sans); color: var(--ink-muted); transition: background-color var(--dur-quick), color var(--dur-quick); }
 .sort-ctl button:hover { color: var(--ink); }
@@ -267,7 +267,9 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .piano-card-state { font: 600 11px/14px var(--font-sans); color: var(--good); }
 .piano-card-state.is-loading { color: var(--gold-ink); animation: pulse 1.2s ease-in-out infinite; }
 .piano-card-credit { font-size: 11px; line-height: 15px; }
-.set-slider { max-width: 520px; }
+.set-slider { max-width: 520px; transition: opacity var(--dur-smooth); }
+.set-slider.is-off { opacity: 0.4; pointer-events: none; }
+.note-size-preview { max-width: 520px; }
 .set-stats { max-width: 520px; }
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--space-3); }
 .set-toggles { display: flex; flex-direction: column; gap: var(--space-2); max-width: 560px; }
@@ -316,7 +318,12 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .hw-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 .hw-canvas:active { cursor: grabbing; }
 .black-names { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
-.black-names span { position: absolute; transform: translateX(-50%); font: 700 9px/12px var(--font-sans); color: var(--key-white); opacity: 0.8; }
+/* Note names grow with the note size setting, but never wider than their key allows,
+   so neighbours don't run into each other on a full keyboard (cqw: the key's width). */
+.black-names span { position: absolute; transform: translateX(-50%); container-type: inline-size; text-align: center; }
+.black-names b { display: block; font: 700 min(calc(9px * var(--note-scale, 1)), 58cqw) / 1.2 var(--font-sans); color: var(--key-white); opacity: 0.8; white-space: nowrap; }
+.kd-keyboard .kd-key-w { container-type: inline-size; }
+.kd-keyboard .kd-key-label { font-size: min(calc(10px * var(--note-scale, 1)), 62cqw); line-height: 1.2; white-space: nowrap; }
 .keys { position: relative; touch-action: none; cursor: pointer; }
 .hw .keys .kd-keyboard { border-radius: 0; }
 

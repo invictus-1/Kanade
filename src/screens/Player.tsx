@@ -449,10 +449,10 @@ export function Player({ active, song, startAt, initialLoop, settings, update, p
 
       <main className="stage" ref={stageRef}>
         <div className={"kd-highway hw" + (waiting ? " is-waiting" : "")}>
-          <Highway notes={song.notes} getNow={getNow} from={from} to={to} windowSec={windowSec} height={laneH} labels={settings.labels} scrub={scrub} />
+          <Highway notes={song.notes} getNow={getNow} from={from} to={to} windowSec={windowSec} height={laneH} labels={settings.labels} labelScale={settings.noteSize / 100} scrub={scrub} />
           <div className="keys" onPointerDown={onKeysPointer} onPointerMove={onKeysPointer} onPointerUp={onKeysPointer} onPointerCancel={onKeysPointer}>
             <K.Keyboard low={from} high={to} pressed={pressed} hints={hints} height={keyH} effect={settings.effects ? settings.effect : "off"} intensity={settings.intensity} labels={settings.labels ? "all" : "c"} label="Piano keyboard" />
-            {settings.labels ? <BlackKeyNames map={keyMap} from={from} to={to} height={keyH} /> : null}
+            {settings.labels ? <BlackKeyNames map={keyMap} from={from} to={to} height={keyH} scale={settings.noteSize / 100} /> : null}
           </div>
         </div>
         {practising ? (
@@ -584,12 +584,13 @@ function Seek({ duration, position, hardest, loop, loopA, scrub }: {
 const KEY_NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 
 /** Names on the black keys; the design system's keyboard names the white ones. */
-function BlackKeyNames({ map, from, to, height }: { map: ReturnType<typeof layout>; from: number; to: number; height: number }) {
+function BlackKeyNames({ map, from, to, height, scale }: { map: ReturnType<typeof layout>; from: number; to: number; height: number; scale: number }) {
   const els = [];
   for (let m = from; m <= to; m++) {
     const b = map[m];
     if (!b?.black) continue;
-    els.push(<span key={m} style={{ left: b.left + b.width / 2 + "%", top: height * 0.62 - 18 }}>{KEY_NAMES[m % 12]}</span>);
+    // The span is as wide as the gap to the next black key; the name fits inside it.
+    els.push(<span key={m} style={{ left: b.left + b.width / 2 + "%", width: b.width * 1.7 + "%", top: height * 0.62 - 7 - 11 * scale }}><b>{KEY_NAMES[m % 12]}</b></span>);
   }
   return <div className="black-names" aria-hidden>{els}</div>;
 }

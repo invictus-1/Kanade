@@ -103,6 +103,10 @@ export default function App() {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", settings.theme);
   }, [settings.theme]);
+  // Note names on the keys follow the note size setting (CSS); the falling notes read it as a prop.
+  useEffect(() => {
+    document.documentElement.style.setProperty("--note-scale", String(settings.noteSize / 100));
+  }, [settings.noteSize]);
 
   // ---------- audio and pianos ----------
   const [audio, setAudio] = useState<AudioInfo | null>(null);

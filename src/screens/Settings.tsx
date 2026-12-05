@@ -255,6 +255,12 @@ function AppearanceSection({ settings, update }: Pick<Props, "settings" | "updat
         <div className="set-toggles">
           <K.Toggle label="Note names" description="Name each falling note (C4, F♯3…) and every key" checked={settings.labels} onChange={(v: boolean) => update({ labels: v })} />
         </div>
+        <div className={"set-slider" + (settings.labels ? "" : " is-off")}>
+          <K.Slider label="Note name size" value={settings.noteSize} min={70} max={200} step={10} onChange={(v: number) => update({ noteSize: v })} format={(v: number) => (v === 100 ? "Standard" : `${v}%`)} />
+        </div>
+        <div className="set-preview note-size-preview" aria-hidden>
+          <K.Keyboard low={48} high={72} pressed={{ 60: "right", 55: "left" }} height={110} effect="off" labels={settings.labels ? "all" : "c"} label="Note name preview" />
+        </div>
       </Group>
     </>
   );

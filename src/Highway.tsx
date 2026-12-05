@@ -50,6 +50,8 @@ interface Props {
   windowSec: number;
   height: number;
   labels: boolean;
+  /** Size of the note names: 1 is 10 px. */
+  labelScale?: number;
   scrub: Scrub;
 }
 
@@ -62,13 +64,13 @@ function readColours(el: Element): Colours {
 }
 
 /** The falling notes, drawn on a canvas at the display's frame rate. */
-export const Highway = memo(function Highway({ notes, getNow, from, to, windowSec, height, labels, scrub }: Props) {
+export const Highway = memo(function Highway({ notes, getNow, from, to, windowSec, height, labels, labelScale = 1, scrub }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const display = useMemo(() => tidyNotes(notes), [notes]);
   const maxDur = useMemo(() => display.reduce((m, n) => Math.max(m, n.d), 0), [display]);
   const map = useMemo(() => layout(from, to), [from, to]);
-  const live = useRef({ display, maxDur, map, from, to, windowSec, labels, getNow });
-  live.current = { display, maxDur, map, from, to, windowSec, labels, getNow };
+  const live = useRef({ display, maxDur, map, from, to, windowSec, labels, labelScale, getNow });
+  live.current = { display, maxDur, map, from, to, windowSec, labels, labelScale, getNow };
   const scrubRef = useRef(scrub);
   scrubRef.current = scrub;
 
@@ -89,10 +91,12 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(c);
+    // Text widths at the current label size, measured once each.
     const widths = new Map<string, number>();
     const textW = (t: string) => {
-      let w = widths.get(t);
-      if (w == null) widths.set(t, (w = g.measureText(t).width));
+      const k = g.font + t;
+      let w = widths.get(k);
+      if (w == null) widths.set(k, (w = g.measureText(t).width));
       return w;
     };
 
@@ -115,7 +119,8 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
       g.globalAlpha = 1;
 
       const pps = H / L.windowSec;
-      g.font = "700 10px 'JetBrains Mono', ui-monospace, monospace";
+      const fs = Math.round(10 * L.labelScale * 10) / 10;
+      g.font = `700 ${fs}px 'JetBrains Mono', ui-monospace, monospace`;
       g.textAlign = "center";
       g.textBaseline = "alphabetic";
       const ns = L.display;
@@ -154,13 +159,13 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
           g.fillStyle = "rgba(0,0,0,0.18)";
           g.fillRect(x + 1, bottom - 2, w - 2, 2);
         }
-        if (L.labels && h >= 15) {
+        if (L.labels && h >= fs + 5) {
           const full = NAMES[n.k % 12] + (Math.floor(n.k / 12) - 1);
           const short = NAMES[n.k % 12];
           const text = textW(full) <= w - 2 ? full : textW(short) <= w - 1 ? short : null;
           if (text) {
             g.fillStyle = right ? colours.onRight : colours.onLeft;
-            g.fillText(text, x + w / 2, bottom - 5);
+            g.fillText(text, x + w / 2, bottom - 3 - fs * 0.25);
           }
         }
       }
