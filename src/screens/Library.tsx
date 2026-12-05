@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { K } from "../ds";
 import { engine, inTauri, type Difficulty, type FolderSuggestion, type Library as LibraryData, type Song, type SongInfo } from "../engine";
 import { fmtTime, noteName } from "../keys";
+import { live, useLive, type Live } from "../live";
 import { fmtDuration, LEVELS, useStored, type ProgressMap, type Recent, type SongProgress } from "../store";
 import type { Toast } from "../App";
 
@@ -17,9 +18,12 @@ export interface LibraryView {
 }
 export const LIBRARY_VIEW: LibraryView = { scope: { kind: "all" }, query: "", sort: "name", desc: false, level: 0, selected: null, open: {}, flat: false };
 
-interface FolderStats { n: number; score: number; duration: number; newest: number }
-const NO_STATS: FolderStats = { n: 0, score: 0, duration: 0, newest: 0 };
-const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+/** Songs in a folder and its subfolders: how many, how hard, how long, the newest, and how many at each level. */
+interface FolderStats { n: number; score: number; duration: number; newest: number; levels: number[] }
+const NO_STATS: FolderStats = { n: 0, score: 0, duration: 0, newest: 0, levels: [0, 0, 0, 0, 0] };
+/** One collator for every name comparison: much quicker than localeCompare with options each time. */
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+const byName = (a: string, b: string) => collator.compare(a, b);
 
 /** Each sort's natural order and what clicking it again gives. */
 const SORTS: { value: Sort; label: string; up: string; down: string }[] = [
@@ -29,8 +33,8 @@ const SORTS: { value: Sort; label: string; up: string; down: string }[] = [
   { value: "newest", label: "Added", up: "Newest first", down: "Oldest first" },
 ];
 
-/** A song playing in the library before it's opened. */
-interface Preview { path: string; at: number; duration: number }
+/** A song playing in the library before it's opened; `gen` is the start that began it. */
+interface Preview { path: string; gen: number }
 type Setter<T> = (v: T | ((old: T) => T)) => void;
 
 interface Props {
@@ -72,7 +76,7 @@ function buildTree(lib: LibraryData): FolderNode[] {
       });
     }
     const sort = (n: FolderNode) => {
-      n.children.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+      n.children.sort((a, b) => byName(a.name, b.name));
       n.children.forEach(sort);
     };
     sort(top);
@@ -90,13 +94,16 @@ const fold = (s: string) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerC
 
 export function Library({ active, library, scanning, folders, suggestions, favourites, recents, progress, current, view, setView, onBack, onOpen: openSong, onToggleFavourite, onSettings, onAddFolders, toast }: Props) {
   const { scope, query, sort, level, open: open_ } = view;
+  // Typing stays quick in a big library: the list catches up with the search a moment later.
+  const q = useDeferredValue(query);
   const desc = !!view.desc;
   const selected = view.selected ?? current;
   const field = <K extends keyof LibraryView>(k: K): Setter<LibraryView[K]> => (v) =>
     setView((old) => ({ ...old, [k]: typeof v === "function" ? (v as (o: LibraryView[K]) => LibraryView[K])(old[k]) : v }));
-  const setScope = field("scope"), setQuery = field("query"), setLevel = field("level"), setSelected = field("selected"), setOpen = field("open");
+  const setScope = field("scope"), setQuery = field("query"), setLevel = field("level"), setOpen = field("open");
+  const select = useCallback((path: string) => setView((v) => ({ ...v, selected: path })), [setView]);
   const searchRef = useRef<HTMLInputElement | null>(null);
-  const listRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   // The design system's SearchField doesn't forward refs, so find its input by id.
   useEffect(() => {
@@ -105,9 +112,12 @@ export function Library({ active, library, scanning, folders, suggestions, favou
 
   const tree = useMemo(() => (library ? buildTree(library) : []), [library]);
   const byPath = useMemo(() => new Map(library?.songs.map((s) => [s.path, s]) ?? []), [library]);
+  const favSet = useMemo(() => new Set(favourites), [favourites]);
+  // Each song's searchable text, folded once per library rather than on every keystroke.
+  const hay = useMemo(() => library?.songs.map((s) => fold(`${s.title} ${s.subtitle ?? ""} ${s.folder}`)) ?? [], [library]);
 
   const node = scope.kind === "folder" ? findNode(tree, scope.root, scope.folder) : null;
-  const searching = query.trim().length > 0;
+  const searching = q.trim().length > 0;
   const flat = !!view.flat && !searching && !!node?.children.length;
 
   // Each folder's songs counted with its subfolders' songs: for sorting and describing the tiles.
@@ -117,12 +127,13 @@ export function Library({ active, library, scanning, folders, suggestions, favou
       const parts = s.folder ? s.folder.split("/") : [];
       for (let i = 0; i <= parts.length; i++) {
         const key = s.root + "|" + parts.slice(0, i).join("/");
-        const st = m.get(key) ?? { ...NO_STATS };
+        let st = m.get(key);
+        if (!st) m.set(key, (st = { n: 0, score: 0, duration: 0, newest: 0, levels: [0, 0, 0, 0, 0] }));
         st.n++;
         st.score += s.difficulty.score;
         st.duration += s.duration;
         st.newest = Math.max(st.newest, s.modified);
-        m.set(key, st);
+        st.levels[s.difficulty.level - 1]++;
       }
     }
     return m;
@@ -133,11 +144,8 @@ export function Library({ active, library, scanning, folders, suggestions, favou
     if (!library) return [];
     let list: SongInfo[];
     if (searching) {
-      const words = fold(query).split(/\s+/).filter(Boolean);
-      list = library.songs.filter((s) => {
-        const hay = fold(`${s.title} ${s.subtitle ?? ""} ${s.folder}`);
-        return words.every((w) => hay.includes(w));
-      });
+      const words = fold(q).split(/\s+/).filter(Boolean);
+      list = library.songs.filter((_, i) => words.every((w) => hay[i].includes(w)));
     } else if (scope.kind === "recent") list = recents.map((r) => byPath.get(r.path)).filter((s): s is SongInfo => !!s);
     else if (scope.kind === "fav") list = favourites.map((p) => byPath.get(p)).filter((s): s is SongInfo => !!s);
     else if (scope.kind === "folder" && flat) {
@@ -155,58 +163,88 @@ export function Library({ active, library, scanning, folders, suggestions, favou
     };
     const dir = desc ? -1 : 1;
     return [...list].sort((a, b) => dir * by[sort](a, b));
-  }, [library, searching, query, scope, recents, favourites, byPath, level, sort, desc, flat]);
+  }, [library, hay, searching, q, scope, recents, favourites, byPath, level, sort, desc, flat]);
 
   // ---------- listening before opening ----------
+  // Starting a preview takes several engine calls. Every start and stop bumps `gen`, so a start
+  // that has been overtaken (another song, Stop, leaving the library) gives up at its next step.
   const [preview, setPreview] = useState<Preview | null>(null);
   const previewRef = useRef<Preview | null>(null);
-  previewRef.current = preview;
+  const gen = useRef(0);
+  /** The song a preview is being started for, until it plays. */
+  const starting = useRef<string | null>(null);
+  const previewAt = useMemo(() => live(0), []);
   const stopPreview = useCallback(() => {
-    if (!previewRef.current) return;
+    gen.current++;
+    if (!previewRef.current && !starting.current) return;
+    starting.current = null;
     previewRef.current = null;
     setPreview(null);
     engine.pause().catch(() => {});
   }, []);
   const startPreview = useCallback(async (path: string, at?: number) => {
+    const mine = ++gen.current;
+    const stale = () => mine !== gen.current;
+    starting.current = path;
     try {
       const s = await engine.openSong(path);
-      // Both hands, no waiting, no loop: just the music.
+      if (stale()) return;
+      // Both hands, no waiting, no loop, as written: just the music.
       await engine.setPractice({ left: false, right: false, wait: false });
+      if (stale()) return;
       await engine.setLoop(null, null);
+      if (stale()) return;
+      await engine.setSpeed(1);
+      if (stale()) return;
       const start = Math.max(0, Math.min(s.duration - 1, at ?? (s.notes[0]?.s ?? 0) - 0.2));
       await engine.seek(start);
+      if (stale()) return;
+      previewAt.set(start);
       await engine.play();
-      setPreview({ path, at: start, duration: s.duration });
+      // Stopped while the engine was starting: stop it again, in case the play came second.
+      if (stale()) return void engine.pause().catch(() => {});
+      starting.current = null;
+      previewRef.current = { path, gen: mine };
+      setPreview(previewRef.current);
     } catch (e) {
+      if (stale()) return;
+      starting.current = null;
+      previewRef.current = null;
       setPreview(null);
       toast({ tone: "miss", title: "Couldn't play that file", message: String(e) }, 6000);
     }
-  }, [toast]);
+  }, [toast, previewAt]);
+  const openRef = useRef(openSong);
+  openRef.current = openSong;
   const onOpen = useCallback((path: string, at?: number, loop?: [number, number]) => {
-    if (previewRef.current) {
-      previewRef.current = null;
-      setPreview(null);
-      engine.pause().catch(() => {});
-    }
-    openSong(path, at, loop);
-  }, [openSong]);
+    stopPreview();
+    openRef.current(path, at, loop);
+  }, [stopPreview]);
   // The playhead follows the engine; the preview ends with the song or when the library is left.
   useEffect(() => {
     if (!preview) return;
-    const id = setInterval(async () => {
+    let alive = true, timer = 0;
+    const poll = async () => {
       const st = await engine.status().catch(() => null);
-      if (!st || !previewRef.current) return;
-      if (st.finished || !st.playing) return stopPreview();
-      setPreview((p) => (p ? { ...p, at: st.position } : p));
-    }, 120);
-    return () => clearInterval(id);
-  }, [preview?.path, stopPreview]); // eslint-disable-line react-hooks/exhaustive-deps
+      // A newer start or a stop has taken over: this reply is about something else.
+      if (!alive || gen.current !== preview.gen) return;
+      if (st && (st.finished || !st.playing)) return stopPreview();
+      if (st) previewAt.set(st.position);
+      timer = window.setTimeout(poll, 120);
+    };
+    timer = window.setTimeout(poll, 120);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [preview, stopPreview, previewAt]);
   useEffect(() => { if (!active) stopPreview(); }, [active, stopPreview]);
   useEffect(() => () => stopPreview(), [stopPreview]);
 
-  // Choosing another song ends the preview of the last one.
+  // Choosing another song ends the preview of the last one (or one still starting).
   useEffect(() => {
-    if (preview && selected && preview.path !== selected) stopPreview();
+    const playing = previewRef.current?.path ?? starting.current;
+    if (playing && selected && playing !== selected) stopPreview();
   }, [selected]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The folder tiles follow the same sort as the songs.
@@ -228,16 +266,17 @@ export function Library({ active, library, scanning, folders, suggestions, favou
   // Keep a selection inside the visible list.
   useEffect(() => {
     if (!songs.length) return;
-    if (!selected || !songs.some((s) => s.path === selected)) setSelected(songs[0].path);
+    if (!selected || !songs.some((s) => s.path === selected)) select(songs[0].path);
   }, [songs]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Bumped when the keyboard moves the selection, so the list brings it into view. */
+  const [reveal, setReveal] = useState(0);
   const moveSel = useCallback((d: number) => {
     if (!songs.length) return;
     const i = Math.max(0, songs.findIndex((s) => s.path === selected));
-    const next = songs[Math.max(0, Math.min(songs.length - 1, i + d))];
-    setSelected(next.path);
-    listRef.current?.querySelector(`[data-path="${CSS.escape(next.path)}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [songs, selected]);
+    select(songs[Math.max(0, Math.min(songs.length - 1, i + d))].path);
+    setReveal((r) => r + 1);
+  }, [songs, selected, select]);
 
   useEffect(() => {
     if (!active) return;
@@ -264,7 +303,7 @@ export function Library({ active, library, scanning, folders, suggestions, favou
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, query, scope, selected, moveSel, onBack, onOpen, startPreview, stopPreview]);
+  }, [active, query, scope, selected, moveSel, onBack, onOpen, startPreview, stopPreview]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openFolder = (root: string, folder: string) => {
     setQuery("");
@@ -300,6 +339,15 @@ export function Library({ active, library, scanning, folders, suggestions, favou
   const title = searching ? "Search" : scope.kind === "recent" ? "Recently played" : scope.kind === "fav" ? "Favourites" : scope.kind === "folder" ? node?.name ?? "Folder" : "All songs";
   const crumbs = scope.kind === "folder" && !searching ? crumbsFor(tree, scope.root, scope.folder) : [];
   const empty = !folders.length;
+
+  // Rows rise in when a list first appears, not on every sort, nor as they scroll into view later.
+  const listId = title + level + flat;
+  const [animate, setAnimate] = useState(true);
+  useLayoutEffect(() => {
+    setAnimate(true);
+    const t = setTimeout(() => setAnimate(false), 900);
+    return () => clearTimeout(t);
+  }, [listId]);
 
   return (
     <div className="library">
@@ -385,24 +433,19 @@ export function Library({ active, library, scanning, folders, suggestions, favou
               </div>
             </div>
 
-            <div className="lib-scroll" ref={listRef}>
+            <div className="lib-scroll" ref={scrollRef}>
               {subfolders.length ? (
                 <div className="folder-grid">
                   {subfolders.map((f, i) => (
-                    <FolderTile key={f.folder} node={f} songs={library?.songs ?? []} duration={statsOf(f).duration} index={i} onOpen={() => openFolder(f.root, f.folder)} />
+                    <FolderTile key={f.folder} node={f} stats={statsOf(f)} index={i} onOpen={() => openFolder(f.root, f.folder)} />
                   ))}
                 </div>
               ) : null}
               {songs.length ? (
-                <div className="song-list" role="listbox" aria-label="Songs" key={title + level + sort + desc + flat}>
-                  {songs.map((s, i) => (
-                    <SongRowItem
-                      key={s.path} song={s} index={i} selected={s.path === selected} playing={s.path === current} listening={preview?.path === s.path}
-                      favourite={favourites.includes(s.path)} showFolder={showFolder} progress={progress[s.path]}
-                      onSelect={() => setSelected(s.path)} onOpen={() => onOpen(s.path)} onFavourite={() => onToggleFavourite(s.path)}
-                    />
-                  ))}
-                </div>
+                <SongList
+                  songs={songs} scroller={scrollRef} selected={selected} reveal={reveal} current={current} listening={preview?.path ?? null} favourites={favSet}
+                  showFolder={showFolder} progress={progress} animate={animate} onSelect={select} onOpen={onOpen} onFavourite={onToggleFavourite}
+                />
               ) : !subfolders.length ? (
                 <div className="lib-empty kd-muted">
                   {searching ? `Nothing matches “${query}”.` : scope.kind === "fav" ? "Songs you heart show up here." : scope.kind === "recent" ? "Songs you play show up here." : level ? `No ${LEVELS[level].toLowerCase()} songs here.` : "No songs here."}
@@ -411,8 +454,8 @@ export function Library({ active, library, scanning, folders, suggestions, favou
             </div>
           </section>
 
-          <Detail song={sel} progress={sel ? progress[sel.path] : undefined} favourite={!!sel && favourites.includes(sel.path)} onOpen={onOpen} onFavourite={onToggleFavourite}
-            preview={preview && sel && preview.path === sel.path ? preview : null} onListen={startPreview} onStopListening={stopPreview} />
+          <Detail song={sel} progress={sel ? progress[sel.path] : undefined} favourite={!!sel && favSet.has(sel.path)} onOpen={onOpen} onFavourite={onToggleFavourite}
+            playhead={preview && sel && preview.path === sel.path ? previewAt : null} onListen={startPreview} onStopListening={stopPreview} />
         </div>
       )}
     </div>
@@ -470,14 +513,9 @@ function TreeNode({ node, depth, scope, searching, open, setOpen, onPick }: {
   );
 }
 
-function FolderTile({ node, songs, duration, index, onOpen }: { node: FolderNode; songs: SongInfo[]; duration: number; index: number; onOpen: () => void }) {
+function FolderTile({ node, stats, index, onOpen }: { node: FolderNode; stats: FolderStats; index: number; onOpen: () => void }) {
   // How the folder's songs spread across the five levels.
-  const spread = useMemo(() => {
-    const c = [0, 0, 0, 0, 0];
-    const prefix = node.folder + "/";
-    for (const s of songs) if (s.root === node.root && (s.folder === node.folder || s.folder.startsWith(prefix))) c[s.difficulty.level - 1]++;
-    return c;
-  }, [node, songs]);
+  const spread = stats.levels, duration = stats.duration;
   const max = Math.max(1, ...spread);
   return (
     <button className="folder-tile" style={{ animationDelay: Math.min(index, 12) * 30 + "ms" }} onClick={onOpen}>
@@ -507,21 +545,109 @@ function LevelFilter({ value, onChange }: { value: number; onChange: (v: number)
   );
 }
 
-const SongRowItem = memo(function SongRowItem({ song, index, selected, playing, listening, favourite, showFolder, progress, onSelect, onOpen, onFavourite }: {
-  song: SongInfo; index: number; selected: boolean; playing: boolean; listening: boolean; favourite: boolean; showFolder: boolean; progress?: SongProgress;
-  onSelect: () => void; onOpen: () => void; onFavourite: () => void;
+/** Row heights, as app.css sets them: rows without a second line are shorter. */
+const ROW_H = 52, ROW_H_SHORT = 48;
+/** Rows drawn beyond the visible ones, so a quick scroll doesn't show gaps. */
+const OVERSCAN = 8;
+const hasSubline = (s: SongInfo, showFolder: boolean) => !!s.subtitle || (showFolder && !!s.folder);
+
+/** Index of the row at height `y` in the list (`tops` holds each row's top, then the total). */
+function rowAt(tops: Float64Array, y: number) {
+  let lo = 0, hi = tops.length - 2;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (tops[mid] <= y) lo = mid;
+    else hi = mid - 1;
+  }
+  return Math.max(0, lo);
+}
+
+/**
+ * The songs, of which only the rows in view (and a few either side) are on the page; spacers
+ * stand in for the rest, so a library of thousands scrolls and sorts as quickly as a short one.
+ */
+const SongList = memo(function SongList({ songs, scroller, selected, reveal, current, listening, favourites, showFolder, progress, animate, onSelect, onOpen, onFavourite }: {
+  songs: SongInfo[]; scroller: React.RefObject<HTMLDivElement>; selected: string | null; reveal: number; current: string | null; listening: string | null;
+  favourites: Set<string>; showFolder: boolean; progress: ProgressMap; animate: boolean;
+  onSelect: (path: string) => void; onOpen: (path: string) => void; onFavourite: (path: string) => void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  const tops = useMemo(() => {
+    const t = new Float64Array(songs.length + 1);
+    songs.forEach((s, i) => (t[i + 1] = t[i] + (hasSubline(s, showFolder) ? ROW_H : ROW_H_SHORT)));
+    return t;
+  }, [songs, showFolder]);
+  /** Where the list starts inside the scrolling box (folder tiles may sit above it). */
+  const offset = () => {
+    const sc = scroller.current, el = list.current;
+    return sc && el ? el.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop : 0;
+  };
+
+  const [win, setWin] = useState<[number, number]>([0, 40]);
+  useLayoutEffect(() => {
+    const sc = scroller.current;
+    if (!sc) return;
+    let raf = 0;
+    const measure = () => {
+      raf = 0;
+      const y = sc.scrollTop - offset(), n = songs.length;
+      const a = Math.max(0, rowAt(tops, y) - OVERSCAN), b = Math.min(n, rowAt(tops, y + sc.clientHeight) + 1 + OVERSCAN);
+      setWin((w) => (w[0] === a && w[1] === b ? w : [a, b]));
+    };
+    const later = () => {
+      if (!raf) raf = requestAnimationFrame(measure);
+    };
+    measure();
+    sc.addEventListener("scroll", later, { passive: true });
+    const ro = new ResizeObserver(later);
+    ro.observe(sc);
+    return () => {
+      sc.removeEventListener("scroll", later);
+      ro.disconnect();
+      cancelAnimationFrame(raf);
+    };
+  }, [scroller, songs, tops]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // The keyboard moved the selection: scroll just enough to show it, as scrollIntoView would.
+  useEffect(() => {
+    const sc = scroller.current, i = songs.findIndex((s) => s.path === selected);
+    if (!reveal || !sc || i < 0) return;
+    const top = offset() + tops[i], bottom = offset() + tops[i + 1];
+    if (top < sc.scrollTop) sc.scrollTo({ top });
+    else if (bottom > sc.scrollTop + sc.clientHeight) sc.scrollTo({ top: bottom - sc.clientHeight });
+  }, [reveal]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const end = Math.min(win[1], songs.length), start = Math.min(win[0], end);
+  return (
+    <div className="song-list" role="listbox" aria-label="Songs" ref={list} style={{ paddingTop: tops[start], paddingBottom: tops[songs.length] - tops[end] }}>
+      {songs.slice(start, end).map((s, j) => (
+        <SongRowItem
+          key={s.path} song={s} index={start + j} count={songs.length} delay={animate ? Math.min(j, 18) * 22 : null} short={!hasSubline(s, showFolder)}
+          selected={s.path === selected} playing={s.path === current} listening={s.path === listening}
+          favourite={favourites.has(s.path)} showFolder={showFolder} progress={progress[s.path]} onSelect={onSelect} onOpen={onOpen} onFavourite={onFavourite}
+        />
+      ))}
+    </div>
+  );
+});
+
+const SongRowItem = memo(function SongRowItem({ song, index, count, delay, short, selected, playing, listening, favourite, showFolder, progress, onSelect, onOpen, onFavourite }: {
+  song: SongInfo; index: number; count: number; delay: number | null; short: boolean; selected: boolean; playing: boolean; listening: boolean; favourite: boolean; showFolder: boolean; progress?: SongProgress;
+  onSelect: (path: string) => void; onOpen: (path: string) => void; onFavourite: (path: string) => void;
 }) {
   return (
     <div
-      className={"song-row" + (selected ? " is-sel" : "") + (playing ? " is-playing" : "") + (listening ? " is-listening" : "")}
+      className={"song-row" + (short ? " is-short" : "") + (delay != null ? " is-in" : "") + (selected ? " is-sel" : "") + (playing ? " is-playing" : "") + (listening ? " is-listening" : "")}
       role="option"
       aria-selected={selected}
+      aria-posinset={index + 1}
+      aria-setsize={count}
       data-path={song.path}
-      style={{ animationDelay: Math.min(index, 18) * 22 + "ms" }}
-      onClick={onSelect}
-      onDoubleClick={onOpen}
+      style={delay != null ? { animationDelay: delay + "ms" } : undefined}
+      onClick={() => onSelect(song.path)}
+      onDoubleClick={() => onOpen(song.path)}
     >
-      <button className="row-play" aria-label={`Play ${song.title}`} onClick={(e) => { e.stopPropagation(); onOpen(); }}>
+      <button className="row-play" aria-label={`Play ${song.title}`} onClick={(e) => { e.stopPropagation(); onOpen(song.path); }}>
         <K.Icon name="play" size={16} />
       </button>
       <div className="row-text">
@@ -537,7 +663,7 @@ const SongRowItem = memo(function SongRowItem({ song, index, selected, playing, 
       </div>
       <ProgressMark progress={progress} />
       <div className="row-len kd-mono">{fmtTime(song.duration)}</div>
-      <button className={"row-fav" + (favourite ? " is-on" : "")} aria-label={favourite ? "Remove from favourites" : "Add to favourites"} aria-pressed={favourite} onClick={(e) => { e.stopPropagation(); onFavourite(); }}>
+      <button className={"row-fav" + (favourite ? " is-on" : "")} aria-label={favourite ? "Remove from favourites" : "Add to favourites"} aria-pressed={favourite} onClick={(e) => { e.stopPropagation(); onFavourite(song.path); }}>
         <K.Icon name="heart" size={16} />
       </button>
     </div>
@@ -581,10 +707,12 @@ const ASPECTS: { key: keyof Difficulty; label: string; about: string }[] = [
 
 const INTERVALS = ["unison", "minor 2nd", "2nd", "minor 3rd", "3rd", "4th", "tritone", "5th", "minor 6th", "6th", "minor 7th", "7th", "octave", "minor 9th", "9th", "minor 10th", "10th"];
 
-function Detail({ song, progress, favourite, onOpen, onFavourite, preview, onListen, onStopListening }: {
+function Detail({ song, progress, favourite, onOpen, onFavourite, playhead, onListen, onStopListening }: {
   song: SongInfo | null; progress?: SongProgress; favourite: boolean; onOpen: (path: string, at?: number, loop?: [number, number]) => void; onFavourite: (path: string) => void;
-  preview: Preview | null; onListen: (path: string, at?: number) => void; onStopListening: () => void;
+  /** Where the preview of this song is, while it plays. */
+  playhead: Live<number> | null; onListen: (path: string, at?: number) => void; onStopListening: () => void;
 }) {
+  const preview = !!playhead;
   const [full, setFull] = useState<Song | null>(null);
   const cache = useRef(new Map<string, Song>());
 
@@ -624,7 +752,7 @@ function Detail({ song, progress, favourite, onOpen, onFavourite, preview, onLis
           {song.folder ? <div className="detail-folder kd-muted"><K.Icon name="folder" size={14} /> {song.folder.replace(/\//g, " › ")}</div> : null}
         </div>
 
-        <Roll song={full} info={song} playhead={preview ? preview.at : null} onPick={(t) => onListen(song.path, t)} />
+        <Roll song={full} info={song} playhead={playhead} onPick={(t) => onListen(song.path, t)} />
 
         <div className="detail-actions">
           <K.Button variant="primary" size="lg" icon="play" onClick={() => onOpen(song.path)}>Play</K.Button>
@@ -691,7 +819,7 @@ function Progress({ progress: p }: { progress?: SongProgress }) {
 }
 
 /** The whole song at a glance: time across, pitch up, coloured by hand. */
-function Roll({ song, info, playhead, onPick }: { song: Song | null; info: SongInfo; playhead: number | null; onPick: (t: number) => void }) {
+function Roll({ song, info, playhead, onPick }: { song: Song | null; info: SongInfo; playhead: Live<number> | null; onPick: (t: number) => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = ref.current;
@@ -727,10 +855,16 @@ function Roll({ song, info, playhead, onPick }: { song: Song | null; info: SongI
       }}
     >
       <canvas ref={ref} aria-label="Overview of the whole song" />
-      {playhead != null ? <span className="roll-head" style={{ left: (Math.max(0, playhead) / Math.max(1, info.duration)) * 100 + "%" }} /> : null}
+      {playhead ? <RollHead at={playhead} duration={info.duration} /> : null}
       {d.level >= 3 ? <span className="roll-hard" style={{ left: (d.hardestAt / info.duration) * 100 + "%", width: (4 / Math.max(1, info.duration)) * 100 + "%" }} /> : null}
     </div>
   );
+}
+
+/** The preview's playhead: the only thing that redraws as it moves. */
+function RollHead({ at, duration }: { at: Live<number>; duration: number }) {
+  const t = useLive(at);
+  return <span className="roll-head" style={{ left: (Math.max(0, t) / Math.max(1, duration)) * 100 + "%" }} />;
 }
 
 function Welcome({ suggestions, onAdd, onChoose }: { suggestions: FolderSuggestion[]; onAdd: (p: string[]) => void; onChoose: () => void }) {

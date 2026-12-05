@@ -141,6 +141,7 @@ node tools/readme-shots.mjs        # retake the README screenshots (needs the pr
 - Accurate-Salamander Grand Piano by the Accurate-Salamander Project (Chisato Yamauchi), from Salamander Grand Piano by Alexander Holm, CC BY 3.0.
 - Salamander Grand Piano V3 by Alexander Holm, SFZ mapping by kinwie, CC BY 3.0.
 - [sfizz](https://sfz.tools/sfizz/), BSD 2-Clause.
+- Fonts: Cormorant Garamond, Manrope and JetBrains Mono, SIL Open Font License 1.1, bundled with the app through [Fontsource](https://fontsource.org/).
 - Built with [Tauri](https://tauri.app/), React and Rust.
 
 <sub>Keywords: free Synthesia alternative, piano learning app, learn piano with MIDI, falling notes piano, MIDI player with piano roll, MIDI keyboard practice, piano tutor for Windows.</sub>

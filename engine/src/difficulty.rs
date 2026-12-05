@@ -66,7 +66,8 @@ fn onsets(notes: &[&Note]) -> Vec<Onset> {
             Some(o) if n.start - o.t < CHORD_WINDOW => {
                 o.lo = o.lo.min(n.key);
                 o.hi = o.hi.max(n.key);
-                o.n += 1;
+                // Saturates: "black MIDI" files stack hundreds of notes in one instant.
+                o.n = o.n.saturating_add(1);
             }
             _ => out.push(Onset { t: n.start, lo: n.key, hi: n.key, n: 1 }),
         }
@@ -162,10 +163,13 @@ pub fn analyse(notes: &[Note], duration: f64) -> Difficulty {
             while j < b.len() && b[j].t < x.t - 0.25 {
                 j += 1;
             }
-            let near: Vec<f64> = b[j..].iter().take_while(|y| y.t <= x.t + 0.25).map(|y| y.t - x.t).collect();
-            let before = near.iter().any(|&d| d < -0.04);
-            let after = near.iter().any(|&d| d > 0.04);
-            let with = near.iter().any(|&d| d.abs() <= 0.04);
+            let (mut before, mut after, mut with) = (false, false, false);
+            for y in b[j..].iter().take_while(|y| y.t <= x.t + 0.25) {
+                let d = y.t - x.t;
+                before |= d < -0.04;
+                after |= d > 0.04;
+                with |= d.abs() <= 0.04;
+            }
             if before && after && !with {
                 apart += 1;
             }
@@ -220,24 +224,121 @@ fn onsets_by_note(notes: &[&Note]) -> Vec<Onset> {
     notes.iter().map(|n| Onset { t: n.start, lo: n.key, hi: n.key, n: 1 }).collect()
 }
 
+/// Running totals over one hand's onsets, so any window's score is a few subtractions.
+struct Totals {
+    t: Vec<f64>,
+    /// notes[i]: notes in onsets 0..i (and the same for `wide`).
+    notes: Vec<f64>,
+    wide: Vec<f64>,
+    /// leaps[i]: leaps between consecutive onsets (j, j+1) with j < i.
+    leaps: Vec<f64>,
+}
+
+impl Totals {
+    fn new(o: &[Onset]) -> Self {
+        let mut t = Vec::with_capacity(o.len());
+        let (mut notes, mut wide, mut leaps) = (vec![0.0], vec![0.0], vec![0.0]);
+        for (i, x) in o.iter().enumerate() {
+            t.push(x.t);
+            notes.push(notes[i] + x.n as f64);
+            wide.push(wide[i] + if x.span() >= 12 { 1.0 } else { 0.0 });
+            leaps.push(leaps[i] + if o.get(i + 1).is_some_and(|y| is_leap(x, y)) { 1.0 } else { 0.0 });
+        }
+        Totals { t, notes, wide, leaps }
+    }
+
+    /// The window [from, to): onsets, notes, leaps inside it, wide chords.
+    fn score(&self, from: f64, to: f64) -> f64 {
+        let lo = self.t.partition_point(|&x| x < from);
+        let hi = self.t.partition_point(|&x| x < to);
+        if hi <= lo {
+            return 0.0;
+        }
+        let leaps = self.leaps[hi - 1] - self.leaps[lo];
+        (hi - lo) as f64 + 0.35 * (self.notes[hi] - self.notes[lo]) + 2.0 * leaps + 0.5 * (self.wide[hi] - self.wide[lo])
+    }
+}
+
 /// The 4-second window (on a 1-second grid) with the most demanding writing.
+/// Each window costs two binary searches, so even very long songs are quick.
 fn hardest_passage(left: &[Onset], right: &[Onset]) -> f64 {
     let end = left.iter().chain(right).map(|o| o.t).fold(0.0, f64::max);
+    if !end.is_finite() {
+        return 0.0;
+    }
+    let hands = [Totals::new(left), Totals::new(right)];
     let mut best = (f64::MIN, 0.0);
     let mut t = 0.0;
     while t <= end {
-        let mut s = 0.0;
-        for o in [left, right] {
-            let w: Vec<&Onset> = o.iter().filter(|x| x.t >= t && x.t < t + 4.0).collect();
-            let notes: f64 = w.iter().map(|x| x.n as f64).sum();
-            let leaps = w.windows(2).filter(|p| is_leap(p[0], p[1])).count() as f64;
-            let wide = w.iter().filter(|x| x.span() >= 12).count() as f64;
-            s += w.len() as f64 + 0.35 * notes + 2.0 * leaps + 0.5 * wide;
-        }
+        let s: f64 = hands.iter().map(|h| h.score(t, t + 4.0)).sum();
         if s > best.0 {
             best = (s, t);
         }
         t += 1.0;
     }
     best.1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The original window-by-window version, kept to check the fast one against.
+    fn hardest_passage_slow(left: &[Onset], right: &[Onset]) -> f64 {
+        let end = left.iter().chain(right).map(|o| o.t).fold(0.0, f64::max);
+        let mut best = (f64::MIN, 0.0);
+        let mut t = 0.0;
+        while t <= end {
+            let mut s = 0.0;
+            for o in [left, right] {
+                let w: Vec<&Onset> = o.iter().filter(|x| x.t >= t && x.t < t + 4.0).collect();
+                let notes: f64 = w.iter().map(|x| x.n as f64).sum();
+                let leaps = w.windows(2).filter(|p| is_leap(p[0], p[1])).count() as f64;
+                let wide = w.iter().filter(|x| x.span() >= 12).count() as f64;
+                s += w.len() as f64 + 0.35 * notes + 2.0 * leaps + 0.5 * wide;
+            }
+            if s > best.0 {
+                best = (s, t);
+            }
+            t += 1.0;
+        }
+        best.1
+    }
+
+    /// Deterministic pseudo-random onsets (xorshift), sorted by time.
+    fn hand(seed: u64, count: usize) -> Vec<Onset> {
+        let mut x = seed;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let mut t = 0.0;
+        (0..count)
+            .map(|_| {
+                t += (next() % 400) as f64 / 1000.0;
+                let lo = 30 + (next() % 50) as u8;
+                Onset { t, lo, hi: lo + (next() % 18) as u8, n: 1 + (next() % 5) as u8 }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn fast_hardest_passage_matches_the_original() {
+        for seed in 1..40u64 {
+            let (l, r) = (hand(seed, 300), hand(seed * 7919, 500));
+            assert_eq!(hardest_passage(&l, &r), hardest_passage_slow(&l, &r), "seed {seed}");
+        }
+        assert_eq!(hardest_passage(&[], &[]), hardest_passage_slow(&[], &[]));
+    }
+
+    #[test]
+    fn huge_chords_dont_overflow() {
+        let notes: Vec<Note> = (0..600)
+            .map(|i| Note { key: 21 + (i % 88) as u8, start: 1.0, dur: 0.5, velocity: 80, track: 0, channel: 0, hand: if i % 2 == 0 { Hand::Left } else { Hand::Right } })
+            .collect();
+        let d = analyse(&notes, 1.5);
+        assert!(d.score.is_finite());
+    }
 }

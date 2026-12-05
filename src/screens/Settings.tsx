@@ -289,9 +289,18 @@ function WindowGroup() {
   useEffect(() => {
     const read = () => engine.windowPrefs().then(setPrefs).catch(() => {});
     read();
-    // F11 or leaving full screen another way changes the window's size.
-    window.addEventListener("resize", read);
-    return () => window.removeEventListener("resize", read);
+    // F11 or leaving full screen another way changes the window's size. Dragging the window's
+    // edge fires many resizes: ask once it settles.
+    let t = 0;
+    const later = () => {
+      clearTimeout(t);
+      t = window.setTimeout(read, 200);
+    };
+    window.addEventListener("resize", later);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("resize", later);
+    };
   }, []);
   const toggleFullscreen = async () => {
     const on = await engine.setFullscreen().catch(() => prefs?.fullscreen ?? false);

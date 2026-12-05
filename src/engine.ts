@@ -225,6 +225,12 @@ function previewLibrary(): Library {
     ["", "Sakura Sakura", "さくら さくら", 1, 95],
     ["", "Arirang", "아리랑", 1, 110],
   ];
+  // ?songs=5000 grows the list with numbered copies, to try the library at scale.
+  const want = Number(new URLSearchParams(location.search).get("songs")) || 0;
+  for (let i = 0, n = pieces.length; pieces.length < Math.min(want, 50000); i++) {
+    const [folder, title, subtitle, level, duration] = pieces[i % n];
+    pieces.push([folder ? `${folder}/Set ${Math.floor(i / n / 20) + 1}` : `Extra ${Math.floor(i / n / 20) + 1}`, `${title} (${Math.floor(i / n) + 2})`, subtitle, (((level + i) % 5) + 1), duration + (i % 97)]);
+  }
   const songs: SongInfo[] = pieces.map(([folder, title, subtitle, level, duration], i) => {
     const r = i % 5 === 4 ? second : root;
     const f = r === second ? folder.split("/").pop() ?? "" : folder;
@@ -241,4 +247,23 @@ function previewLibrary(): Library {
   };
 }
 
-export const engine: typeof real = inTauri ? real : makePreviewEngine();
+const base: typeof real = inTauri ? real : makePreviewEngine();
+let loading: Promise<unknown> = Promise.resolve();
+let loaded: string | null = null;
+
+export const engine: typeof real = {
+  ...base,
+  // Songs load one at a time, in the order asked for, so the last one asked for is the
+  // one the engine ends up holding (the library's previews and the player share it).
+  openSong: (path) => {
+    const p = loading.then(() => base.openSong(path)).then((s) => {
+      loaded = path;
+      return s;
+    });
+    loading = p.catch(() => {});
+    return p;
+  },
+};
+
+/** The song the engine's player holds now, whoever opened it. */
+export const loadedSong = () => loaded;

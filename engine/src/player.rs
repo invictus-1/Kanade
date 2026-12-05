@@ -1,6 +1,10 @@
 //! Live playback: owns the audio output stream (WASAPI shared mode through cpal)
 //! and the synth that feeds it. All synth calls happen on the audio thread; the
 //! rest of the app talks to it through a lock-free command queue.
+//!
+//! The output follows Windows' default device: when it changes (headphones plugged in or
+//! out) or the stream dies (a USB interface unplugged), the stream is reopened on the
+//! current default and playback carries on from where it was.
 
 use crate::dsp::Limiter;
 use crate::midi::Song;
@@ -10,7 +14,7 @@ use anyhow::{anyhow, Context};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 /// Largest block handed to sfizz; longer device buffers are split.
@@ -60,6 +64,10 @@ struct Shared {
     score: [AtomicU32; 7],
     /// Latest judgement: kind (0 perfect, 1 good, 2 wrong, 3 missed) << 8 | key.
     last: AtomicU32,
+    /// The output's sample rate, which can change with the device.
+    sample_rate: AtomicU32,
+    /// Set by the stream's error callback: the device has gone away.
+    stream_lost: AtomicBool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -95,32 +103,63 @@ pub struct ScoreStatus {
 pub struct Engine {
     commands: Mutex<rtrb::Producer<Command>>,
     shared: Arc<Shared>,
-    sample_rate: u32,
-    device_name: String,
+    device_name: Arc<Mutex<String>>,
     stop: Mutex<Option<mpsc::Sender<()>>>,
 }
+
+/// How often the audio thread checks that its device is still the one to use.
+const DEVICE_CHECK: Duration = Duration::from_secs(1);
 
 impl Engine {
     /// Opens the default output device.
     pub fn start() -> anyhow::Result<Engine> {
         let (cmd_tx, cmd_rx) = rtrb::RingBuffer::<Command>::new(1024);
-        let (junk_tx, junk_rx) = rtrb::RingBuffer::<Garbage>::new(64);
+        let (junk_tx, junk_rx) = rtrb::RingBuffer::<Garbage>::new(256);
         let shared = Arc::new(Shared::default());
         let (ready_tx, ready_rx) = mpsc::channel::<anyhow::Result<(u32, String)>>();
         let (stop_tx, stop_rx) = mpsc::channel::<()>();
 
-        let thread_shared = shared.clone();
+        let device_name = Arc::new(Mutex::new(String::new()));
+        let (thread_shared, thread_name) = (shared.clone(), device_name.clone());
         std::thread::Builder::new().name("kanade-audio".into()).spawn(move || {
-            match open_stream(cmd_rx, junk_tx, thread_shared) {
+            // The state outlives any one stream, so it can move to the next device.
+            let state = Arc::new(Mutex::new(AudioState::new(cmd_rx, junk_tx, thread_shared.clone())));
+            let mut current = match open_stream(&state, &thread_shared) {
                 Ok((stream, rate, name)) => {
-                    let _ = ready_tx.send(Ok((rate, name)));
-                    let _ = stop_rx.recv(); // keep the stream alive until the engine drops
-                    drop(stream);
+                    *thread_name.lock().unwrap() = name.clone();
+                    let _ = ready_tx.send(Ok((rate, name.clone())));
+                    Some((stream, name))
                 }
                 Err(e) => {
                     let _ = ready_tx.send(Err(e));
+                    return;
+                }
+            };
+            // Keep the stream alive until the engine drops, moving it when the device changes.
+            loop {
+                match stop_rx.recv_timeout(DEVICE_CHECK) {
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    _ => break,
+                }
+                let lost = thread_shared.stream_lost.load(Ordering::Relaxed) || current.is_none();
+                let default = cpal::default_host().default_output_device().map(|d| device_label(&d));
+                let moved = matches!((&default, &current), (Some(d), Some((_, name))) if d != name);
+                if !(lost || moved) || default.is_none() {
+                    continue;
+                }
+                // Close the old stream first: some drivers allow only one at a time.
+                drop(current.take());
+                match open_stream(&state, &thread_shared) {
+                    Ok((stream, _, name)) => {
+                        eprintln!("kanade audio: now playing on {name}");
+                        *thread_name.lock().unwrap() = name.clone();
+                        current = Some((stream, name));
+                    }
+                    // Nothing to play on yet (mid-switch): try again at the next check.
+                    Err(e) => eprintln!("kanade audio: couldn't reopen the output: {e}"),
                 }
             }
+            drop(current);
         })?;
 
         // Frees synths and songs the audio thread has let go of.
@@ -137,16 +176,18 @@ impl Engine {
             }
         })?;
 
-        let (sample_rate, device_name) = ready_rx.recv().context("audio thread exited")??;
-        Ok(Engine { commands: Mutex::new(cmd_tx), shared, sample_rate, device_name, stop: Mutex::new(Some(stop_tx)) })
+        ready_rx.recv().context("audio thread exited")??;
+        Ok(Engine { commands: Mutex::new(cmd_tx), shared, device_name, stop: Mutex::new(Some(stop_tx)) })
     }
 
+    /// The current output's rate; it can change when the output moves to another device.
     pub fn sample_rate(&self) -> u32 {
-        self.sample_rate
+        self.shared.sample_rate.load(Ordering::Relaxed)
     }
 
-    pub fn device_name(&self) -> &str {
-        &self.device_name
+    /// The output device in use now.
+    pub fn device_name(&self) -> String {
+        self.device_name.lock().unwrap().clone()
     }
 
     pub fn send(&self, cmd: Command) -> anyhow::Result<()> {
@@ -156,7 +197,7 @@ impl Engine {
     /// Builds and loads a synth on the calling thread (this can take seconds), then
     /// hands it to the audio thread. Playback continues on the old one meanwhile.
     pub fn load_instrument(&self, sfz: &Path) -> anyhow::Result<LoadReport> {
-        let mut synth = Box::new(Synth::new(self.sample_rate as f32, BLOCK));
+        let mut synth = Box::new(Synth::new(self.sample_rate() as f32, BLOCK));
         let report = synth.load(sfz)?;
         self.send(Command::Synth(synth))?;
         Ok(report)
@@ -170,12 +211,12 @@ impl Engine {
             finished: s.finished.load(Ordering::Relaxed),
             has_synth: s.has_synth.load(Ordering::Relaxed),
             voices: s.voices.load(Ordering::Relaxed),
-            sample_rate: self.sample_rate,
+            sample_rate: self.sample_rate(),
             buffer_frames: s.callback_frames.load(Ordering::Relaxed),
             overruns: s.overruns.load(Ordering::Relaxed),
             waiting: s.waiting.load(Ordering::Relaxed),
             score: {
-                let v: Vec<u32> = s.score.iter().map(|a| a.load(Ordering::Relaxed)).collect();
+                let v: [u32; 7] = std::array::from_fn(|i| s.score[i].load(Ordering::Relaxed));
                 let last = s.last.load(Ordering::Relaxed);
                 ScoreStatus {
                     perfect: v[0], good: v[1], wrong: v[2], missed: v[3], streak: v[4], best_streak: v[5], count: v[6],
@@ -200,16 +241,68 @@ struct AudioState {
     limiter: Limiter,
     commands: rtrb::Consumer<Command>,
     junk: rtrb::Producer<Garbage>,
+    /// Garbage the queue had no room for: kept and handed over later, because
+    /// dropping a synth here would free its samples on the audio thread.
+    pending: Option<Garbage>,
     shared: Arc<Shared>,
     volume_db: f32,
     sample_rate: f64,
 }
 
 impl AudioState {
+    fn new(commands: rtrb::Consumer<Command>, junk: rtrb::Producer<Garbage>, shared: Arc<Shared>) -> Self {
+        // The real rate arrives with the first stream (`set_sample_rate`).
+        AudioState {
+            synth: None,
+            seq: Sequencer::new(48_000.0),
+            limiter: Limiter::new(48_000.0),
+            commands,
+            junk,
+            pending: None,
+            shared,
+            volume_db: 0.0,
+            sample_rate: 48_000.0,
+        }
+    }
+
+    /// Called between streams (none is running), so the synth may rebuild its filters.
+    fn set_sample_rate(&mut self, rate: f64) {
+        if rate != self.sample_rate {
+            self.sample_rate = rate;
+            self.seq.set_sample_rate(rate);
+            self.limiter = Limiter::new(rate as f32);
+        }
+        if let Some(s) = self.synth.as_deref_mut() {
+            s.set_sample_rate(rate as f32);
+        }
+    }
+
+    /// Hands `item` to the janitor thread to be freed.
+    fn discard(&mut self, item: Garbage) {
+        if let Some(waiting) = self.pending.take() {
+            if let Err(rtrb::PushError::Full(back)) = self.junk.push(waiting) {
+                self.pending = Some(back);
+            }
+        }
+        match self.junk.push(item) {
+            Ok(()) => {}
+            // Only if the janitor has fallen hundreds of items behind; holding two is enough.
+            Err(rtrb::PushError::Full(back)) if self.pending.is_none() => self.pending = Some(back),
+            Err(rtrb::PushError::Full(back)) => drop(back),
+        }
+    }
+
     fn handle_commands(&mut self) {
+        if let Some(waiting) = self.pending.take() {
+            if let Err(rtrb::PushError::Full(back)) = self.junk.push(waiting) {
+                self.pending = Some(back);
+            }
+        }
         while let Ok(cmd) = self.commands.pop() {
             match cmd {
                 Command::Synth(mut s) => {
+                    // Built just before the output moved to a device with another rate (rare).
+                    s.set_sample_rate(self.sample_rate as f32);
                     s.set_volume_db(self.volume_db);
                     if let Some(old) = self.synth.as_mut() {
                         // Let the new piano pick up where the old one was.
@@ -217,7 +310,7 @@ impl AudioState {
                     }
                     let was_playing = self.seq.playing();
                     if let Some(old) = self.synth.replace(s) {
-                        let _ = self.junk.push(Garbage::Synth(old));
+                        self.discard(Garbage::Synth(old));
                     }
                     if was_playing {
                         self.seq.play(self.synth.as_deref_mut());
@@ -225,16 +318,16 @@ impl AudioState {
                 }
                 Command::Song(song) => {
                     if let Some(old) = self.seq.set_song(self.synth.as_deref_mut(), song) {
-                        let _ = self.junk.push(Garbage::Song(old));
+                        self.discard(Garbage::Song(old));
                     }
                 }
                 Command::Play => self.seq.play(self.synth.as_deref_mut()),
                 Command::Pause => self.seq.pause(self.synth.as_deref_mut()),
-                Command::Seek(t) => {
-                    if let Some(s) = self.synth.as_deref_mut() {
-                        self.seq.seek(s, t);
-                    }
-                }
+                Command::Seek(t) => match self.synth.as_deref_mut() {
+                    Some(s) => self.seq.seek(s, t),
+                    // Before a piano has loaded: still move, so play starts where asked.
+                    None => self.seq.seek_silent(t),
+                },
                 Command::Speed(x) => self.seq.set_speed(x),
                 Command::Volume(db) => {
                     self.volume_db = db;
@@ -330,14 +423,15 @@ impl AudioState {
     }
 }
 
-fn open_stream(
-    commands: rtrb::Consumer<Command>,
-    junk: rtrb::Producer<Garbage>,
-    shared: Arc<Shared>,
-) -> anyhow::Result<(cpal::Stream, u32, String)> {
+fn device_label(device: &cpal::Device) -> String {
+    device.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "Default output".into())
+}
+
+/// Opens Windows' default output and plays `state` through it.
+fn open_stream(state: &Arc<Mutex<AudioState>>, shared: &Arc<Shared>) -> anyhow::Result<(cpal::Stream, u32, String)> {
     let host = cpal::default_host();
     let device = host.default_output_device().ok_or_else(|| anyhow!("no audio output device"))?;
-    let name = device.description().map(|d| d.name().to_string()).unwrap_or_else(|_| "Default output".into());
+    let name = device_label(&device);
     let supported = device.default_output_config().map_err(|e| anyhow!("{e}"))?;
     if supported.sample_format() != cpal::SampleFormat::F32 {
         anyhow::bail!("output device wants {:?} samples; only 32-bit float is supported so far", supported.sample_format());
@@ -346,21 +440,24 @@ fn open_stream(
     let rate = config.sample_rate;
     let channels = config.channels as usize;
 
-    let mut state = AudioState {
-        synth: None,
-        seq: Sequencer::new(rate as f64),
-        limiter: Limiter::new(rate as f32),
-        commands,
-        junk,
-        shared,
-        volume_db: 0.0,
-        sample_rate: rate as f64,
-    };
+    state.lock().unwrap().set_sample_rate(rate as f64);
+    shared.sample_rate.store(rate, Ordering::Relaxed);
+    shared.stream_lost.store(false, Ordering::Relaxed);
+    let (cb_state, err_shared) = (state.clone(), shared.clone());
     let stream = device
         .build_output_stream::<f32, _, _>(
             config,
-            move |data: &mut [f32], _info: &cpal::OutputCallbackInfo| state.fill(data, channels),
-            |err| eprintln!("kanade audio stream error: {err}"),
+            // The lock is only ever held elsewhere while no stream runs, so this never waits;
+            // if it ever can't have it, a block of silence beats blocking the audio thread.
+            move |data: &mut [f32], _info: &cpal::OutputCallbackInfo| match cb_state.try_lock() {
+                Ok(mut st) => st.fill(data, channels),
+                Err(TryLockError::WouldBlock) => data.fill(0.0),
+                Err(TryLockError::Poisoned(p)) => p.into_inner().fill(data, channels),
+            },
+            move |err| {
+                eprintln!("kanade audio stream error: {err}");
+                err_shared.stream_lost.store(true, Ordering::Relaxed);
+            },
             None,
         )
         .map_err(|e| anyhow!("{e}"))?;

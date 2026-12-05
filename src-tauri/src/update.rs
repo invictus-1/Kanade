@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
@@ -131,7 +132,8 @@ fn download(asset: &Asset, to: &PathBuf, mut progress: impl FnMut(u64, u64)) -> 
     }
     drop(out);
     let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    let damaged = (asset.size > 0 && done != asset.size) || asset.sha256.as_ref().is_some_and(|h| *h != digest);
+    // Both are required (see `verifiable`): an installer that can't be checked is never run.
+    let damaged = asset.size == 0 || done != asset.size || asset.sha256.as_deref() != Some(digest.as_str());
     if damaged {
         let _ = fs::remove_file(&part);
         return Err("The update was damaged on the way, so it wasn't run. Try again.".into());
@@ -141,9 +143,30 @@ fn download(asset: &Asset, to: &PathBuf, mut progress: impl FnMut(u64, u64)) -> 
     fs::rename(&part, to).map_err(|e| format!("Couldn't save the update: {e}"))
 }
 
+/// Whether GitHub gave a size and a well-formed SHA-256 for the installer: without both
+/// the download can't be checked, so it is never run.
+fn verifiable(asset: &Asset) -> bool {
+    asset.size > 0 && asset.sha256.as_ref().is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Set while an update downloads, so a second click can't start another one alongside.
+static INSTALLING: AtomicBool = AtomicBool::new(false);
+
 /// Downloads and starts the update, then closes Kanade so Setup can replace it.
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
+    if INSTALLING.swap(true, Ordering::SeqCst) {
+        return Err("The update is already downloading.".into());
+    }
+    let result = download_and_run(app.clone()).await;
+    if result.is_err() {
+        // Kanade stays open, so another try is allowed; on success it is about to close.
+        INSTALLING.store(false, Ordering::SeqCst);
+    }
+    result
+}
+
+async fn download_and_run(app: AppHandle) -> Result<(), String> {
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let (info, asset) = latest()?;
@@ -151,6 +174,9 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
             return Err("Kanade is already up to date.".to_string());
         }
         let asset = asset.ok_or("This release has no installer to download yet. Try again later.")?;
+        if !verifiable(&asset) {
+            return Err("GitHub didn't give a checksum for this release's installer, so Kanade can't check it and won't run it. Download the update from the release page instead.".to_string());
+        }
         let dir = std::env::temp_dir().join("Kanade update");
         fs::create_dir_all(&dir).map_err(|e| format!("Couldn't save the update: {e}"))?;
         let exe = dir.join(format!("Kanade Setup {}.exe", info.latest));
@@ -182,7 +208,9 @@ pub fn open_release_page(url: String) -> Result<(), String> {
     if !url.starts_with(&format!("https://github.com/{REPO}/")) || url.contains(['"', ' ', '^', '&']) {
         return Err("That isn't a Kanade release page.".into());
     }
-    std::process::Command::new("explorer").arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
+    // By full path, so no explorer.exe in the current folder or on PATH is picked up instead.
+    let windows = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    std::process::Command::new(windows.join("explorer.exe")).arg(&url).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -196,6 +224,16 @@ mod tests {
         assert_eq!(version("0.2.0-beta.1"), Some((0, 2, 0)));
         assert_eq!(version("pianos-1"), None);
         assert!(version("v0.1.10") > version("0.1.9"));
+    }
+
+    #[test]
+    fn unverifiable_installers_are_refused() {
+        let asset = |size, sha256: Option<&str>| Asset { url: String::new(), size, sha256: sha256.map(str::to_string) };
+        assert!(verifiable(&asset(10, Some(&"ab".repeat(32)))));
+        assert!(!verifiable(&asset(10, None)));
+        assert!(!verifiable(&asset(0, Some(&"ab".repeat(32)))));
+        assert!(!verifiable(&asset(10, Some("abc"))));
+        assert!(!verifiable(&asset(10, Some(&"zz".repeat(32)))));
     }
 
     /// Asks the live GitHub API: `cargo test -p kanade update -- --ignored --nocapture`

@@ -21,6 +21,12 @@ fn main() {
     </windowsSettings>
   </application>
 </assembly>"#;
+    // Load the programs' own DLL imports from System32 only, never from the folder Setup was
+    // run from (usually Downloads), so a planted DLL there can't ride along. 0x800 is
+    // LOAD_LIBRARY_SEARCH_SYSTEM32; main() sets the same for DLLs loaded later.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
     let attrs = tauri_build::Attributes::new().windows_attributes(tauri_build::WindowsAttributes::new().app_manifest(manifest));
     tauri_build::try_build(attrs).expect("tauri build");
 }

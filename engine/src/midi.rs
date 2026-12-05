@@ -1,9 +1,18 @@
 //! Standard MIDI File loading: a tempo-mapped event list for playback and a
 //! note list (with hand assignment) for the falling-notes view.
 
+use anyhow::bail;
 use midly::{MetaMessage, MidiMessage, Smf, Timing, TrackEventKind};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::Path;
+
+/// Bigger files are refused unread. Real piano MIDI is well under 1 MB; even
+/// "black MIDI" showpieces with millions of notes stay under this.
+pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Songs longer than this are taken to be broken (or crafted) timing.
+pub const MAX_SECONDS: f64 = 6.0 * 60.0 * 60.0;
+/// The tempo a file gets when it names none, or names an impossible one.
+const DEFAULT_TEMPO: u32 = 500_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hand {
@@ -61,10 +70,33 @@ pub struct Song {
     pub tracks: Vec<TrackInfo>,
     /// Beats per minute at the start of the song.
     pub bpm: f64,
+    /// Lookup tables for playback, built here (off the audio thread) by [`Song::prepare`].
+    pub index: SongIndex,
 }
 
+/// What the audio thread would otherwise have to work out while playing.
+#[derive(Debug, Clone, Default)]
+pub struct SongIndex {
+    /// For each pedal in [`PEDALS`] order: (event index, value) of every change, in order.
+    pub pedals: [Vec<(usize, u8)>; 3],
+    /// The notes practice judges, for each hand choice: [left, right, both].
+    pub practice: [PracticeNotes; 3],
+}
+
+/// The notes a practice choice expects, and the chords it waits for.
+#[derive(Debug, Clone, Default)]
+pub struct PracticeNotes {
+    /// (start, key), sorted by start.
+    pub expected: Vec<(f64, u8)>,
+    /// (time, first, end): each chord is `expected[first..end]`.
+    pub gates: Vec<(f64, usize, usize)>,
+}
+
+/// Notes this close together form one chord to wait for.
+pub const CHORD: f64 = 0.04;
+
 /// Controllers forwarded to the sampler: sustain, sostenuto and soft pedal.
-const PEDALS: [u8; 3] = [64, 66, 67];
+pub const PEDALS: [u8; 3] = [64, 66, 67];
 const DRUM_CHANNEL: u8 = 9;
 
 struct TempoMap {
@@ -73,17 +105,23 @@ struct TempoMap {
 }
 
 impl TempoMap {
-    fn new(timing: Timing, mut changes: Vec<(u64, u32)>) -> Self {
-        match timing {
+    fn new(timing: Timing, mut changes: Vec<(u64, u32)>) -> anyhow::Result<Self> {
+        Ok(match timing {
             Timing::Timecode(fps, sub) => {
+                // A subframe count of 0 would make every tick infinitely long.
+                if sub == 0 {
+                    bail!("the file's timing (0 ticks per frame) can't be played");
+                }
                 let spt = 1.0 / (fps.as_f32() as f64 * sub as f64);
                 TempoMap { segments: vec![(0, 0.0, spt)] }
             }
             Timing::Metrical(ppq) => {
                 let ppq = ppq.as_int().max(1) as f64;
                 changes.sort_by_key(|c| c.0);
-                let mut segments = vec![(0u64, 0.0f64, 500_000.0 / 1e6 / ppq)];
+                let mut segments = vec![(0u64, 0.0f64, DEFAULT_TEMPO as f64 / 1e6 / ppq)];
                 for (tick, us_per_qn) in changes {
+                    // A tempo of 0 would put everything after it at one instant.
+                    let us_per_qn = if us_per_qn == 0 { DEFAULT_TEMPO } else { us_per_qn };
                     let (t0, s0, spt) = *segments.last().unwrap();
                     let secs = s0 + (tick - t0) as f64 * spt;
                     let next = (tick, secs, us_per_qn as f64 / 1e6 / ppq);
@@ -95,7 +133,7 @@ impl TempoMap {
                 }
                 TempoMap { segments }
             }
-        }
+        })
     }
 
     fn seconds(&self, tick: u64) -> f64 {
@@ -106,6 +144,9 @@ impl TempoMap {
 }
 
 pub fn load(path: &Path) -> anyhow::Result<Song> {
+    if std::fs::metadata(path)?.len() > MAX_FILE_BYTES {
+        bail!("the file is too big to be a MIDI song");
+    }
     let bytes = std::fs::read(path)?;
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Untitled".into());
     parse(&bytes, &stem)
@@ -230,8 +271,8 @@ pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
             }
         }
     }
-    let first_tempo = tempo_changes.iter().filter(|c| c.0 == 0).last().map(|c| c.1).unwrap_or(500_000);
-    let map = TempoMap::new(smf.header.timing, tempo_changes);
+    let first_tempo = tempo_changes.iter().filter(|c| c.0 == 0 && c.1 > 0).last().map(|c| c.1).unwrap_or(DEFAULT_TEMPO);
+    let map = TempoMap::new(smf.header.timing, tempo_changes)?;
 
     // Pass 2: notes and pedals.
     let mut events = Vec::new();
@@ -243,7 +284,8 @@ pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
     for (ti, track) in smf.tracks.iter().enumerate() {
         let mut tick = 0u64;
         let mut name = String::new();
-        let mut open: HashMap<(u8, u8), Vec<(f64, u8)>> = HashMap::new();
+        // Notes struck and not yet released, oldest first, per (channel, key).
+        let mut open: HashMap<(u8, u8), VecDeque<(f64, u8)>> = HashMap::new();
         let mut count = 0usize;
         for ev in track {
             tick += ev.delta.as_int() as u64;
@@ -262,14 +304,16 @@ pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
                             let (k, v) = (key.as_int(), vel.as_int());
                             events.push(Event { time, kind: EventKind::NoteOn { key: k, velocity: v }, hand: None });
                             event_parts.push((ti, ch));
-                            open.entry((ch, k)).or_default().push((time, v));
+                            open.entry((ch, k)).or_default().push_back((time, v));
                         }
                         MidiMessage::NoteOn { key, .. } | MidiMessage::NoteOff { key, .. } => {
                             let k = key.as_int();
                             if let Some(stack) = open.get_mut(&(ch, k)) {
-                                if !stack.is_empty() {
-                                    let (start, v) = stack.remove(0);
-                                    events.push(Event { time, kind: EventKind::NoteOff { key: k }, hand: None });
+                                if let Some((start, v)) = stack.pop_front() {
+                                    // A note released the instant it starts would sort before its own
+                                    // note-on and hang; give it the shortest length the view shows.
+                                    let off = if time > start { time } else { start + 0.02 };
+                                    events.push(Event { time: off, kind: EventKind::NoteOff { key: k }, hand: None });
                                     event_parts.push((ti, ch));
                                     notes.push(Note { key: k, start, dur: (time - start).max(0.02), velocity: v, track: ti, channel: ch, hand: Hand::Right });
                                     count += 1;
@@ -318,9 +362,14 @@ pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
     events.sort_by(|a, b| a.time.total_cmp(&b.time).then(rank(&a.kind).cmp(&rank(&b.kind))));
     notes.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.key.cmp(&b.key)));
     let duration = notes.iter().map(|n| n.start + n.dur).fold(0.0, f64::max);
+    if !duration.is_finite() || duration > MAX_SECONDS {
+        bail!("the file's timing puts its notes hours apart, so it can't be played");
+    }
+    // Pedal changes after the last note would keep playback going in silence.
+    events.retain(|e| !matches!(e.kind, EventKind::Control { .. }) || e.time <= duration);
 
     let display = clean_name(file_stem);
-    Ok(Song {
+    let mut song = Song {
         subtitle: title.and_then(|t| useful_subtitle(&t, &display)),
         title: display,
         duration,
@@ -328,7 +377,10 @@ pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
         notes,
         tracks,
         bpm: 60_000_000.0 / first_tempo as f64,
-    })
+        index: SongIndex::default(),
+    };
+    song.prepare();
+    Ok(song)
 }
 
 /// Hands come from the file's parts: a part is one track's notes on one channel.
@@ -337,15 +389,15 @@ pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
 /// Returns the rule it used, so events can be given the same hands as notes.
 fn assign_hands(notes: &mut [Note], tracks: &mut [TrackInfo]) -> impl Fn((usize, u8), u8) -> Hand {
     let mut parts: Vec<((usize, u8), u64, u64)> = Vec::new(); // (track, channel), key sum, count
+    let mut slot: HashMap<(usize, u8), usize> = HashMap::new(); // part -> index in `parts`
     for n in notes.iter() {
         let id = (n.track, n.channel);
-        match parts.iter_mut().find(|p| p.0 == id) {
-            Some(p) => {
-                p.1 += n.key as u64;
-                p.2 += 1;
-            }
-            None => parts.push((id, n.key as u64, 1)),
-        }
+        let i = *slot.entry(id).or_insert_with(|| {
+            parts.push((id, 0, 0));
+            parts.len() - 1
+        });
+        parts[i].1 += n.key as u64;
+        parts[i].2 += 1;
     }
     // Ignore stray parts (a handful of grace notes or a count-in).
     let total: u64 = parts.iter().map(|p| p.2).sum();
@@ -380,8 +432,135 @@ fn assign_hands(notes: &mut [Note], tracks: &mut [TrackInfo]) -> impl Fn((usize,
 }
 
 impl Song {
+    /// Builds [`Song::index`] from the events and notes. Call after changing either.
+    pub fn prepare(&mut self) {
+        let mut pedals: [Vec<(usize, u8)>; 3] = Default::default();
+        for (i, e) in self.events.iter().enumerate() {
+            if let EventKind::Control { cc, value } = e.kind {
+                if let Some(p) = PEDALS.iter().position(|&c| c == cc) {
+                    pedals[p].push((i, value));
+                }
+            }
+        }
+        let practice = |takes: &dyn Fn(Hand) -> bool| {
+            let expected: Vec<(f64, u8)> = self.notes.iter().filter(|n| takes(n.hand)).map(|n| (n.start, n.key)).collect();
+            let mut gates: Vec<(f64, usize, usize)> = Vec::new();
+            for (i, &(t, _)) in expected.iter().enumerate() {
+                match gates.last_mut() {
+                    Some(g) if t - g.0 < CHORD => g.2 = i + 1,
+                    _ => gates.push((t, i, i + 1)),
+                }
+            }
+            PracticeNotes { expected, gates }
+        };
+        self.index = SongIndex {
+            pedals,
+            practice: [practice(&|h| h == Hand::Left), practice(&|h| h == Hand::Right), practice(&|_| true)],
+        };
+    }
+
     /// How hard the song is to play; see [`crate::difficulty`].
     pub fn difficulty(&self) -> crate::difficulty::Difficulty {
         crate::difficulty::analyse(&self.notes, self.duration)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vlq(mut v: u32, out: &mut Vec<u8>) {
+        let mut stack = vec![(v & 0x7F) as u8];
+        v >>= 7;
+        while v > 0 {
+            stack.push((v & 0x7F) as u8 | 0x80);
+            v >>= 7;
+        }
+        out.extend(stack.iter().rev());
+    }
+
+    /// A one-track file: `division` is the header's timing word; events are (delta, bytes).
+    fn smf(division: [u8; 2], events: &[(u32, &[u8])]) -> Vec<u8> {
+        let mut track = Vec::new();
+        for (d, bytes) in events {
+            vlq(*d, &mut track);
+            track.extend_from_slice(bytes);
+        }
+        track.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
+        let mut f = b"MThd      ".to_vec();
+        f.extend_from_slice(&division);
+        f.extend_from_slice(b"MTrk");
+        f.extend_from_slice(&(track.len() as u32).to_be_bytes());
+        f.extend(track);
+        f
+    }
+
+    const PPQ_480: [u8; 2] = [0x01, 0xE0];
+
+    #[test]
+    fn timecode_with_no_subframes_is_refused() {
+        // 25 fps (0xE7 = -25), 0 ticks per frame: every tick would last forever.
+        let f = smf([0xE7, 0x00], &[(0, &[0x90, 60, 80]), (10, &[0x80, 60, 0])]);
+        assert!(parse(&f, "x").is_err());
+    }
+
+    #[test]
+    fn notes_hours_apart_are_refused() {
+        // 1 tick per beat at the slowest tempo, then a huge gap: billions of seconds.
+        let f = smf([0x00, 0x01], &[(0, &[0xFF, 0x51, 0x03, 0xFF, 0xFF, 0xFF]), (0, &[0x90, 60, 80]), (0x0FFF_FFFF, &[0x80, 60, 0])]);
+        assert!(parse(&f, "x").is_err());
+    }
+
+    #[test]
+    fn tempo_zero_falls_back_to_the_default() {
+        let f = smf(PPQ_480, &[(0, &[0xFF, 0x51, 0x03, 0, 0, 0]), (0, &[0x90, 60, 80]), (480, &[0x80, 60, 0])]);
+        let s = parse(&f, "x").unwrap();
+        assert!((s.duration - 0.5).abs() < 1e-9, "duration {}", s.duration);
+        assert!((s.bpm - 120.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_note_released_as_it_starts_still_ends() {
+        let f = smf(PPQ_480, &[(0, &[0x90, 60, 80]), (0, &[0x80, 60, 0])]);
+        let s = parse(&f, "x").unwrap();
+        let on = s.events.iter().position(|e| matches!(e.kind, EventKind::NoteOn { .. })).unwrap();
+        let off = s.events.iter().position(|e| matches!(e.kind, EventKind::NoteOff { .. })).unwrap();
+        assert!(off > on, "the note-off must follow its note-on");
+    }
+
+    #[test]
+    fn pedal_changes_after_the_last_note_are_dropped() {
+        let f = smf(PPQ_480, &[(0, &[0xB0, 64, 127]), (0, &[0x90, 60, 80]), (480, &[0x80, 60, 0]), (4800, &[0xB0, 64, 0])]);
+        let s = parse(&f, "x").unwrap();
+        assert!(s.events.iter().all(|e| e.time <= s.duration));
+        assert_eq!(s.index.pedals[0], vec![(0, 127)]);
+    }
+
+    #[test]
+    fn many_stacked_notes_parse_quickly() {
+        // 20,000 note-ons on one key, then 20,000 note-offs: quadratic matching took seconds.
+        let mut evs: Vec<(u32, &[u8])> = Vec::new();
+        for _ in 0..20_000 {
+            evs.push((1, &[0x90, 60, 80]));
+        }
+        for _ in 0..20_000 {
+            evs.push((1, &[0x80, 60, 0]));
+        }
+        let started = std::time::Instant::now();
+        let s = parse(&smf(PPQ_480, &evs), "x").unwrap();
+        assert_eq!(s.notes.len(), 20_000);
+        assert!(started.elapsed().as_secs_f64() < 2.0, "took {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn practice_sets_group_chords() {
+        let f = smf(PPQ_480, &[(0, &[0x90, 72, 80]), (0, &[0x90, 76, 80]), (0, &[0x90, 40, 80]), (480, &[0x80, 72, 0]), (0, &[0x80, 76, 0]), (0, &[0x80, 40, 0]), (0, &[0x90, 74, 80]), (480, &[0x80, 74, 0])]);
+        let s = parse(&f, "x").unwrap();
+        let both = &s.index.practice[2];
+        assert_eq!(both.expected.len(), 4);
+        assert_eq!(both.gates.len(), 2);
+        assert_eq!((both.gates[0].1, both.gates[0].2), (0, 3));
+        let right = &s.index.practice[1];
+        assert_eq!(right.expected.iter().map(|e| e.1).collect::<Vec<_>>(), vec![72, 76, 74]);
     }
 }

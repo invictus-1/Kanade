@@ -1,8 +1,9 @@
-//! Downloads a piano pack and unpacks it while it arrives: no temporary copy, so the
-//! disk only ever holds the installed files. Dropped connections resume where they
-//! stopped (HTTP Range), and the whole stream is checked against its SHA-256.
+//! Downloads a piano pack and unpacks it while it arrives, into a staging folder inside
+//! the install folder: no archive copy, and the files are moved into place only after
+//! the whole stream has passed its SHA-256 check. Dropped connections resume where they
+//! stopped (HTTP Range).
 
-use crate::payload::{read_pack_header, PackHeader, Remote};
+use crate::payload::{self, read_pack_header, PackHeader, Remote};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -115,7 +116,21 @@ pub fn install_pack(remote: &Remote, dir: &Path, progress: impl FnMut(u64, &str)
     install_pack_with(remote, dir, None, progress).map(|(h, _)| h)
 }
 
-fn install_pack_with(remote: &Remote, dir: &Path, drop_at: Option<u64>, mut progress: impl FnMut(u64, &str)) -> Result<(PackHeader, u32), String> {
+/// Downloads into a staging folder inside `dir` and moves the files into place only once
+/// the whole pack has passed its SHA-256 check, so a damaged or tampered download never
+/// lands among the installed files. The staging folder is removed whatever happens.
+fn install_pack_with(remote: &Remote, dir: &Path, drop_at: Option<u64>, progress: impl FnMut(u64, &str)) -> Result<(PackHeader, u32), String> {
+    // The name comes from the setup's own index; anything odd still gets a plain folder name.
+    let name = if remote.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { remote.name.as_str() } else { "pack" };
+    let staging = dir.join(format!(".kanade-staging-{name}"));
+    // Left over from a run that was killed part-way.
+    let _ = fs::remove_dir_all(&staging);
+    let result = download_and_place(remote, dir, &staging, drop_at, progress);
+    let _ = fs::remove_dir_all(&staging);
+    result
+}
+
+fn download_and_place(remote: &Remote, dir: &Path, staging: &Path, drop_at: Option<u64>, mut progress: impl FnMut(u64, &str)) -> Result<(PackHeader, u32), String> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(30))
@@ -123,13 +138,23 @@ fn install_pack_with(remote: &Remote, dir: &Path, drop_at: Option<u64>, mut prog
         .build();
     let stream = Resuming { agent, url: remote.url.clone(), pos: 0, size: remote.size, body: None, failures: 0, resumes: 0, drop_at };
     let mut r = Hashed { inner: stream, hash: Sha256::new() };
-    let header = read_pack_header(&mut r).map_err(|e| e.to_string())?;
-    let mut buf = vec![0u8; 1 << 20];
+    let (header, header_len) = read_pack_header(&mut r, remote.size).map_err(|e| e.to_string())?;
+    // Every name is checked before anything is written, and the sizes must add up to the pack.
+    let mut places = Vec::with_capacity(header.files.len());
     for f in &header.files {
-        if f.path.contains("..") || f.path.starts_with('/') || f.path.contains(':') {
-            return Err("The piano download contains an unsafe file name.".into());
+        let rel = payload::safe_path(&f.path).ok_or("The piano download contains an unsafe file name.")?;
+        if crate::PROTECTED.iter().any(|p| rel.as_os_str().eq_ignore_ascii_case(p)) {
+            return Err("The piano download would replace Kanade's own files.".into());
         }
-        let target = dir.join(f.path.replace('/', "\\"));
+        places.push(rel);
+    }
+    let total = header.files.iter().try_fold(header_len, |sum, f| sum.checked_add(f.size));
+    if total != Some(remote.size) {
+        return Err("The piano download was damaged on the way. Try again.".into());
+    }
+    let mut buf = vec![0u8; 1 << 20];
+    for (f, rel) in header.files.iter().zip(&places) {
+        let target = staging.join(rel);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("Couldn't create {}: {e}", parent.display()))?;
         }
@@ -150,6 +175,19 @@ fn install_pack_with(remote: &Remote, dir: &Path, drop_at: Option<u64>, mut prog
     if r.inner.pos != remote.size || digest != remote.sha256 {
         return Err("The piano download was damaged on the way. Try again.".into());
     }
+    // Verified: move each file over whatever was there (same drive, so this is quick).
+    for rel in &places {
+        let from = staging.join(rel);
+        let to = dir.join(rel);
+        if !to.starts_with(dir) {
+            return Err("The piano download contains an unsafe file name.".into());
+        }
+        if let Some(parent) = to.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("Couldn't create {}: {e}", parent.display()))?;
+        }
+        // `rename` replaces an existing file on Windows.
+        fs::rename(&from, &to).map_err(|e| format!("Couldn't write {}: {e}", to.display()))?;
+    }
     Ok((header, r.inner.resumes))
 }
 
@@ -168,8 +206,10 @@ mod tests {
         let (header, resumes) = install_pack_with(&remote, &dir, Some(remote.size / 3), |_, _| {}).expect("download");
         let secs = started.elapsed().as_secs_f64();
         let bytes: u64 = header.files.iter().map(|f| fs::metadata(dir.join(f.path.replace('/', "\\"))).unwrap().len()).sum();
+        let staging_left = fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".kanade-staging-"));
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(bytes, remote.installed);
+        assert!(!staging_left, "the staging folder should be gone");
         assert!(resumes >= 1, "the dropped connection should have resumed");
         println!("{}: {} files, {:.0} MB in {secs:.0} s ({:.1} MB/s), resumed {resumes}x", remote.name, header.files.len(), remote.size as f64 / 1e6, remote.size as f64 / 1e6 / secs);
     }

@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { K } from "./ds";
-import { engine, inTauri, type UpdateInfo, type AudioInfo, type FolderSuggestion, type Instrument, type Library as LibraryData, type MidiDevices, type Song } from "./engine";
-import { loadSettings, NEW_PROGRESS, store, stored, useStored, type ProgressMap, type Recent, type Settings, type SongProgress } from "./store";
+import { engine, inTauri, loadedSong, type UpdateInfo, type AudioInfo, type FolderSuggestion, type Instrument, type Library as LibraryData, type MidiDevices, type Song } from "./engine";
+import { checkPaths, checkProgress, checkRecents, loadSettings, NEW_PROGRESS, store, stored, useStored, type ProgressMap, type Recent, type Settings, type SongProgress } from "./store";
 import { Home } from "./screens/Home";
 import { Library, LIBRARY_VIEW, type LibraryView } from "./screens/Library";
 import { SettingsScreen, type Section } from "./screens/Settings";
@@ -16,6 +16,8 @@ const EXIT_MS = 420;
 
 export interface ToastMsg { id: number; tone: "info" | "good" | "warn" | "miss"; title: string; message?: string; action?: string; onAction?: () => void }
 export type Toast = (t: Omit<ToastMsg, "id">, ms?: number) => void;
+
+interface MidiChoice { preferred: string | null; enabled: boolean }
 
 export interface PianoState {
   instruments: Instrument[];
@@ -162,14 +164,18 @@ export default function App() {
   const [scanning, setScanning] = useState(false);
   const [suggestions, setSuggestions] = useState<FolderSuggestion[]>([]);
   const [libraryView, setLibraryView] = useState<LibraryView>(LIBRARY_VIEW);
-  const [favourites, setFavourites] = useStored<string[]>("favourites", []);
-  const [recents, setRecents] = useStored<Recent[]>("recents", []);
+  const [favourites, setFavourites] = useStored<string[]>("favourites", [], checkPaths);
+  const [recents, setRecents] = useStored<Recent[]>("recents", [], checkRecents);
 
   const libraryRef = useRef<LibraryData | null>(null);
+  // Reads can overlap (a folder added while the last read runs): only the newest one counts.
+  const scanSeq = useRef(0);
   const scan = useCallback(async (force = false, quiet = false) => {
+    const seq = ++scanSeq.current;
     if (!quiet) setScanning(true);
     try {
       const lib = await engine.scanLibrary(settings.folders, force);
+      if (seq !== scanSeq.current) return;
       const before = libraryRef.current;
       libraryRef.current = lib;
       setLibrary(lib);
@@ -185,9 +191,9 @@ export default function App() {
         else if (gone) toast({ tone: "info", title: gone === 1 ? "A song left your library" : `${gone} songs left your library` }, 3000);
       }
     } catch (e) {
-      toast({ tone: "miss", title: "Couldn't read the library", message: String(e) }, 8000);
+      if (seq === scanSeq.current) toast({ tone: "miss", title: "Couldn't read the library", message: String(e) }, 8000);
     } finally {
-      setScanning(false);
+      if (seq === scanSeq.current) setScanning(false);
     }
   }, [settings.folders, toast]);
 
@@ -205,11 +211,11 @@ export default function App() {
   const [midi, setMidi] = useState<MidiDevices | null>(null);
   useEffect(() => {
     engine.midiDevices().then(setMidi).catch(() => {});
-    const stored = localStorage.getItem("kanade.midiInput");
-    if (stored) {
-      const { preferred, enabled } = JSON.parse(stored) as { preferred: string | null; enabled: boolean };
-      engine.setMidiInput(preferred, enabled).then(setMidi).catch(() => {});
-    }
+    const choice = stored<MidiChoice | null>("midiInput", null, (v) => {
+      const c = v as MidiChoice | null;
+      return c && (c.preferred === null || typeof c.preferred === "string") && typeof c.enabled === "boolean" ? c : undefined;
+    });
+    if (choice) engine.setMidiInput(choice.preferred, choice.enabled).then(setMidi).catch(() => {});
     return engine.on<MidiDevices>("midi-devices", (d) => {
       setMidi((old) => {
         if (d.connected && d.connected !== old?.connected) toast({ tone: "good", title: "MIDI keyboard connected", message: d.connected }, 3500);
@@ -219,12 +225,12 @@ export default function App() {
     });
   }, [toast]);
   const chooseMidi = useCallback((preferred: string | null, enabled: boolean) => {
-    localStorage.setItem("kanade.midiInput", JSON.stringify({ preferred, enabled }));
+    store("midiInput", { preferred, enabled });
     engine.setMidiInput(preferred, enabled).then(setMidi).catch(() => {});
   }, []);
 
   // ---------- progress ----------
-  const [progress, setProgress] = useStored<ProgressMap>("progress", {});
+  const [progress, setProgress] = useStored<ProgressMap>("progress", {}, checkProgress);
   const updateProgress = useCallback((path: string, f: (p: SongProgress) => SongProgress) => {
     setProgress((all) => ({ ...all, [path]: f(all[path] ?? NEW_PROGRESS) }));
   }, [setProgress]);
@@ -239,17 +245,24 @@ export default function App() {
 
   // ---------- the song ----------
   const [song, setSong] = useState<Song | null>(null);
+  /** Where the player starts: where the song was opened, then wherever it was left. */
   const [startAt, setStartAt] = useState(-2);
-  const [initialLoop, setInitialLoop] = useState<[number, number] | null>(null);
+  // Tempo and loop belong to the open song, so leaving for Settings and coming back keeps them.
+  const [speed, setSpeed] = useState(1);
+  const [loop, setLoop] = useState<[number, number] | null>(null);
+  const songPath = useRef<string | null>(null);
 
-  const openPath = useCallback(async (path: string, at?: number, loop?: [number, number]) => {
+  const openPath = useCallback(async (path: string, at?: number, loopAt?: [number, number]) => {
     try {
       const s = await engine.openSong(path);
       const pos = at ?? -settings.leadIn;
       await engine.seek(pos);
+      // The same song again keeps its practice tempo; another starts as written.
+      if (songPath.current !== path) setSpeed(1);
+      songPath.current = path;
       setSong(s);
       setStartAt(pos);
-      setInitialLoop(loop ?? null);
+      setLoop(loopAt ?? null);
       updateProgress(path, (p) => ({ ...p, plays: p.plays + 1, lastAt: Date.now() }));
       setRecents((r) => [{ path, at: Date.now() }, ...r.filter((x) => x.path !== path)].slice(0, 30));
       go("player");
@@ -257,6 +270,19 @@ export default function App() {
       toast({ tone: "miss", title: "Couldn't open that file", message: String(e) }, 8000);
     }
   }, [go, settings.leadIn, setRecents, toast, updateProgress]);
+
+  // Back to the open song. Listening in the library loads other songs into the engine (and
+  // moves it), so the song goes back in where the player left it.
+  const resume = useCallback(async () => {
+    if (!song) return;
+    try {
+      if (loadedSong() !== song.path) await engine.openSong(song.path);
+      await engine.seek(startAt);
+      go("player");
+    } catch (e) {
+      toast({ tone: "miss", title: "Couldn't open that file", message: String(e) }, 8000);
+    }
+  }, [song, startAt, go, toast]);
 
   // What Kanade Setup chose, and a file Explorer asked us to open.
   const openRef = useRef(openPath);
@@ -279,26 +305,29 @@ export default function App() {
     }).catch(() => {});
   }, []);
 
-  // Drop a MIDI file anywhere on the window.
+  // Drop a MIDI file anywhere on the window. Listened for once: the listener is added
+  // asynchronously, so it is removed through its promise, even if that hasn't settled yet.
   const [dragging, setDragging] = useState(false);
   useEffect(() => {
-    let unlisten: (() => void) | undefined;
     if (!inTauri) return;
-    getCurrentWebview()
-      .onDragDropEvent((e) => {
-        const p = e.payload;
-        if (p.type === "enter" || p.type === "over") setDragging(true);
-        else if (p.type === "leave") setDragging(false);
-        else if (p.type === "drop") {
-          setDragging(false);
-          const mid = p.paths.find((x) => /\.(mid|midi|kar)$/i.test(x));
-          if (mid) openPath(mid);
-          else toast({ tone: "warn", title: "That isn't a MIDI file", message: "Drop a .mid or .midi file." });
-        }
-      })
-      .then((u) => (unlisten = u));
-    return () => unlisten?.();
-  }, [openPath, toast]);
+    let gone = false;
+    const listening = getCurrentWebview().onDragDropEvent((e) => {
+      if (gone) return;
+      const p = e.payload;
+      if (p.type === "enter" || p.type === "over") setDragging(true);
+      else if (p.type === "leave") setDragging(false);
+      else if (p.type === "drop") {
+        setDragging(false);
+        const mid = p.paths.find((x) => /\.(mid|midi|kar)$/i.test(x));
+        if (mid) void openRef.current(mid);
+        else toast({ tone: "warn", title: "That isn't a MIDI file", message: "Drop a .mid or .midi file." });
+      }
+    });
+    return () => {
+      gone = true;
+      listening.then((off) => off()).catch(() => {});
+    };
+  }, [toast]);
 
   const quit = useCallback(() => {
     if (inTauri) getCurrentWindow().close();
@@ -318,7 +347,7 @@ export default function App() {
         return (
           <Home
             active={active} library={library} folders={settings.folders} recents={recents} lastSong={lastSong} hasSong={!!song}
-            onPlay={() => go("library")} onContinue={() => (song ? go("player") : lastSong && openPath(lastSong.path))}
+            onPlay={() => go("library")} onContinue={() => (song ? void resume() : lastSong && openPath(lastSong.path))}
             onSettings={() => openSettings("library")} onQuit={quit} onOpen={openPath}
           />
         );
@@ -344,7 +373,8 @@ export default function App() {
       case "player":
         return song ? (
           <Player
-            active={active} song={song} startAt={startAt} initialLoop={initialLoop} settings={settings} update={update} piano={piano} audio={audio}
+            active={active} song={song} startAt={startAt} speed={speed} onSpeed={setSpeed} loop={loop} onLoop={setLoop} onLeave={setStartAt}
+            settings={settings} update={update} piano={piano} audio={audio}
             midiDevice={midi?.connected ?? null} progress={progress[song.path] ?? NEW_PROGRESS} onProgress={(f) => updateProgress(song.path, f)}
             favourite={favourites.includes(song.path)} onToggleFavourite={() => toggleFavourite(song.path)}
             onBack={back} onSettings={() => openSettings("sound")} toast={toast}

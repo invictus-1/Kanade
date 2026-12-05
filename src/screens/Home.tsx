@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { K } from "../ds";
 import { preludeNotes, type Library, type SongNote } from "../engine";
-import { Highway, soundingKeys, type Scrub } from "../Highway";
+import { endsBefore, Highway, soundingKeys, type Scrub } from "../Highway";
 import { LEVELS, type Recent } from "../store";
 
 interface Props {
@@ -107,12 +107,12 @@ const NO_SCRUB: Scrub = { begin() {}, move() {}, end() {}, wheel() {} };
 
 /** A silent, endlessly looping performance behind the menu. */
 function Backdrop({ active }: { active: boolean }) {
-  const { notes, loop, maxDur } = useMemo(() => {
+  const { notes, loop, ends } = useMemo(() => {
     const base = preludeNotes();
     const loop = 60 / 72 / 4 * 16 * 8;
     const notes: SongNote[] = [];
     for (let r = 0; r < 3; r++) for (const n of base) notes.push({ ...n, s: n.s + r * loop });
-    return { notes, loop, maxDur: Math.max(...base.map((n) => n.d)) };
+    return { notes, loop, ends: endsBefore(notes) };
   }, []);
   const t0 = useRef(performance.now());
   const getNow = useCallback(() => loop + (((performance.now() - t0.current) / 1000) * 0.9) % loop, [loop]);
@@ -125,14 +125,14 @@ function Backdrop({ active }: { active: boolean }) {
     if (!active) return;
     let raf = 0, sig = "";
     const tick = () => {
-      const keys = soundingKeys(notes, maxDur, getNow());
+      const keys = soundingKeys(notes, ends, getNow());
       const next = Object.keys(keys).join(",");
       if (next !== sig) { sig = next; setPressed(keys); }
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [active, notes, maxDur, getNow]);
+  }, [active, notes, ends, getNow]);
 
   useEffect(() => {
     const el = ref.current;

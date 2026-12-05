@@ -37,6 +37,7 @@ extern "C" {
 pub struct Synth {
     ptr: *mut SfizzSynth,
     block: usize,
+    sample_rate: f32,
     left: Vec<f32>,
     right: Vec<f32>,
 }
@@ -61,7 +62,19 @@ impl Synth {
             sfizz_set_samples_per_block(ptr, block as c_int);
             sfizz_set_num_voices(ptr, 256);
         }
-        Synth { ptr, block, left: vec![0.0; block], right: vec![0.0; block] }
+        Synth { ptr, block, sample_rate, left: vec![0.0; block], right: vec![0.0; block] }
+    }
+
+    pub fn sample_rate(&self) -> f32 {
+        self.sample_rate
+    }
+
+    /// For a new output device. sfizz rebuilds its filters, so never call this mid-callback.
+    pub fn set_sample_rate(&mut self, sample_rate: f32) {
+        if sample_rate != self.sample_rate {
+            unsafe { sfizz_set_sample_rate(self.ptr, sample_rate) }
+            self.sample_rate = sample_rate;
+        }
     }
 
     pub fn block(&self) -> usize {
@@ -104,16 +117,27 @@ impl Synth {
         unsafe { sfizz_set_volume(self.ptr, db) }
     }
 
+    // sfizz indexes 128-entry tables with these numbers and doesn't check them in release
+    // builds, so anything outside MIDI's 0-127 is dropped here.
     pub fn note_on(&mut self, delay: usize, note: u8, velocity: u8) {
-        unsafe { sfizz_send_note_on(self.ptr, delay as c_int, note as c_int, velocity.max(1) as c_int) }
+        if note > 127 {
+            return;
+        }
+        unsafe { sfizz_send_note_on(self.ptr, delay as c_int, note as c_int, velocity.clamp(1, 127) as c_int) }
     }
 
     pub fn note_off(&mut self, delay: usize, note: u8, velocity: u8) {
-        unsafe { sfizz_send_note_off(self.ptr, delay as c_int, note as c_int, velocity as c_int) }
+        if note > 127 {
+            return;
+        }
+        unsafe { sfizz_send_note_off(self.ptr, delay as c_int, note as c_int, velocity.min(127) as c_int) }
     }
 
     pub fn cc(&mut self, delay: usize, cc: u8, value: u8) {
-        unsafe { sfizz_send_cc(self.ptr, delay as c_int, cc as c_int, value as c_int) }
+        if cc > 127 {
+            return;
+        }
+        unsafe { sfizz_send_cc(self.ptr, delay as c_int, cc as c_int, value.min(127) as c_int) }
     }
 
     pub fn all_sound_off(&mut self) {

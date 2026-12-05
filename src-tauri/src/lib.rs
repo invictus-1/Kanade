@@ -1,5 +1,11 @@
 //! Kanade's desktop shell: exposes the audio engine to the web UI.
 
+// A release build without `custom-protocol` would load its pages from the dev server
+// (http://localhost:1420) instead of the copy built into the exe. `tauri build` and
+// tools/make-installer.ps1 turn it on; a bare `cargo build --release` must too.
+#[cfg(all(dev, not(debug_assertions)))]
+compile_error!("Release builds need the pages built in: use `npx tauri build`, or `cargo build --release --features tauri/custom-protocol`.");
+
 mod library;
 mod midi_input;
 mod update;
@@ -11,7 +17,7 @@ use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
 
 /// A piano Kanade can load. Paths are relative to the instruments folder.
 struct InstrumentDef {
@@ -59,8 +65,8 @@ impl AppState {
     }
 }
 
-/// Looks for a folder next to the executable or the working directory, walking up
-/// a few levels so it works from `target/debug` during development.
+/// Looks for a folder next to the executable. Debug builds also try the working directory
+/// and walk up a few levels, so they work from `target/debug` during development.
 fn find_dir(name: &str, env: &str) -> Option<PathBuf> {
     if let Ok(p) = std::env::var(env) {
         let p = PathBuf::from(p);
@@ -68,8 +74,16 @@ fn find_dir(name: &str, env: &str) -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let starts = [std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)), std::env::current_dir().ok()];
-    starts.into_iter().flatten().find_map(|start| start.ancestors().take(5).map(|a| a.join(name)).find(|p| p.is_dir()))
+    let exe_dir = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf));
+    // Released copies never look anywhere else: Explorer may start Kanade in the folder of
+    // the MIDI file it opens (Downloads, say), and pianos found there would be loaded.
+    #[cfg(not(debug_assertions))]
+    return exe_dir.map(|d| d.join(name)).filter(|p| p.is_dir());
+    #[cfg(debug_assertions)]
+    {
+        let starts = [exe_dir, std::env::current_dir().ok()];
+        starts.into_iter().flatten().find_map(|start| start.ancestors().take(5).map(|a| a.join(name)).find(|p| p.is_dir()))
+    }
 }
 
 #[derive(Serialize)]
@@ -267,9 +281,13 @@ async fn suggest_folders(app: tauri::AppHandle, state: State<'_, AppState>) -> R
     tauri::async_runtime::spawn_blocking(move || library::suggest(candidates)).await.map_err(|e| e.to_string())
 }
 
+/// Async and on a worker thread: setting up watches on large or network folders can take
+/// a while, and a plain command would freeze the window meanwhile.
 #[tauri::command]
-fn watch_folders(app: tauri::AppHandle, state: State<AppState>, folders: Vec<String>) -> Result<usize, String> {
-    state.watch.watch(&app, &folders)
+async fn watch_folders(app: tauri::AppHandle, folders: Vec<String>) -> Result<usize, String> {
+    tauri::async_runtime::spawn_blocking(move || app.state::<AppState>().watch.watch(&app, &folders))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -277,11 +295,18 @@ fn midi_devices(state: State<AppState>) -> Option<midi_input::MidiDevices> {
     state.midi_in.lock().unwrap().as_ref().map(|m| m.devices())
 }
 
+/// Async and on a worker thread: opening a MIDI device can block for a while in its driver.
 #[tauri::command]
-fn set_midi_input(app: tauri::AppHandle, state: State<AppState>, preferred: Option<String>, enabled: bool) -> Option<midi_input::MidiDevices> {
-    let m = state.midi_in.lock().unwrap().clone()?;
-    m.choose(&app, state.engine.as_ref(), preferred, enabled);
-    Some(m.devices())
+async fn set_midi_input(app: tauri::AppHandle, preferred: Option<String>, enabled: bool) -> Option<midi_input::MidiDevices> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let m = state.midi_in.lock().unwrap().clone()?;
+        m.choose(&app, state.engine.as_ref(), preferred, enabled);
+        Some(m.devices())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
@@ -319,12 +344,20 @@ fn set_speed(state: State<AppState>, speed: f64) -> Result<(), String> {
 fn set_volume(state: State<AppState>, db: f32) -> Result<(), String> {
     state.send(Command::Volume(db))
 }
+/// Keys outside MIDI's 0..=127 are ignored and velocity is kept to 1..=127 (0 would be a
+/// note-off), so the page can't hand the engine values no keyboard could send.
 #[tauri::command]
 fn note_on(state: State<AppState>, key: u8, velocity: u8) -> Result<(), String> {
-    state.send(Command::NoteOn(key, velocity))
+    if key > 127 {
+        return Ok(());
+    }
+    state.send(Command::NoteOn(key, velocity.clamp(1, 127)))
 }
 #[tauri::command]
 fn note_off(state: State<AppState>, key: u8) -> Result<(), String> {
+    if key > 127 {
+        return Ok(());
+    }
     state.send(Command::NoteOff(key))
 }
 #[tauri::command]
@@ -420,11 +453,37 @@ fn startup(app: tauri::AppHandle) -> Startup {
         let _ = std::fs::remove_file(&f);
         serde_json::from_slice(&bytes).ok()
     });
-    let open = std::env::args().skip(1).find(|a| {
+    let open = midi_arg(std::env::args().skip(1), None);
+    Startup { first_run, open }
+}
+
+/// The first argument that is an existing MIDI file; relative ones are taken from `cwd`
+/// (another copy's working folder) when given, else from this one's.
+fn midi_arg(args: impl Iterator<Item = String>, cwd: Option<&Path>) -> Option<String> {
+    args.map(|a| match cwd {
+        Some(cwd) if Path::new(&a).is_relative() => cwd.join(a).display().to_string(),
+        _ => a,
+    })
+    .find(|a| {
         let p = Path::new(a);
         library::is_midi(p) && p.is_file()
-    });
-    Startup { first_run, open }
+    })
+}
+
+/// Opening a MIDI file from Explorer while Kanade runs starts a second copy; the
+/// single-instance plugin closes it and hands its arguments here. The window comes to the
+/// front, and the file reaches the page as if it had been dropped on the window, which the
+/// page already knows how to open.
+fn second_instance(app: &tauri::AppHandle, args: Vec<String>, cwd: String) {
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.unminimize();
+        let _ = main.show();
+        let _ = main.set_focus();
+    }
+    if let Some(path) = midi_arg(args.into_iter().skip(1), Some(Path::new(&cwd))) {
+        let drop = serde_json::json!({ "paths": [path], "position": { "x": 0, "y": 0 } });
+        let _ = app.emit_to(tauri::EventTarget::labeled("main"), "tauri://drag-drop", drop);
+    }
 }
 
 #[tauri::command]
@@ -436,27 +495,34 @@ fn audio_info(state: State<AppState>) -> AudioInfo {
 }
 
 pub fn run() {
-    let (engine, engine_error) = match Engine::start() {
-        Ok(e) => (Some(Arc::new(e)), None),
-        Err(e) => (None, Some(e.to_string())),
-    };
-    let state = AppState {
-        engine,
-        engine_error,
-        instruments_dir: find_dir("instruments", "KANADE_INSTRUMENTS"),
-        songs_dir: find_dir("songs", "KANADE_SONGS"),
-        current_instrument: Mutex::new(None),
-        library: Arc::new(Mutex::new(library::Cache::new(None))),
-        midi_in: Mutex::new(None),
-        watch: watch::FolderWatch::default(),
-    };
     tauri::Builder::default()
+        // First, so a second copy hands over and exits before setting anything else up.
+        .plugin(tauri_plugin_single_instance::init(second_instance))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // The audio engine starts here, after the single-instance check, so a second
+            // copy that is about to hand over never opens the audio device.
+            let (engine, engine_error) = match Engine::start() {
+                Ok(e) => (Some(Arc::new(e)), None),
+                Err(e) => (None, Some(e.to_string())),
+            };
             // The library cache lives with the app's other caches; bump the name when its format changes.
-            let file = app.path().app_cache_dir().ok().map(|d| d.join("library-v1.json"));
+            let cache_dir = app.path().app_cache_dir().ok();
+            if let Some(dir) = &cache_dir {
+                let _ = std::fs::remove_file(dir.join("library-v1.json"));
+            }
+            let file = cache_dir.map(|d| d.join("library-v2.json"));
+            app.manage(AppState {
+                engine,
+                engine_error,
+                instruments_dir: find_dir("instruments", "KANADE_INSTRUMENTS"),
+                songs_dir: find_dir("songs", "KANADE_SONGS"),
+                current_instrument: Mutex::new(None),
+                library: Arc::new(Mutex::new(library::Cache::new(file))),
+                midi_in: Mutex::new(None),
+                watch: watch::FolderWatch::default(),
+            });
             let state = app.state::<AppState>();
-            *state.library.lock().unwrap() = library::Cache::new(file);
             *state.midi_in.lock().unwrap() = Some(midi_input::MidiIn::start(app.handle().clone(), state.engine.clone()));
             // The window starts hidden; it's shown once its size and place are back.
             if let Some(main) = app.get_webview_window("main") {
@@ -465,7 +531,6 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(window::track)
-        .manage(state)
         .manage(window::WindowMemory::default())
         .invoke_handler(tauri::generate_handler![
             instruments,

@@ -24,8 +24,11 @@ pub const APP_EXE: &str = "kanade.exe";
 pub const UNINSTALLER: &str = "Uninstall Kanade.exe";
 /// Lists what was installed, so the uninstaller removes exactly that and nothing else.
 const MANIFEST: &str = "kanade-install.json";
-/// Kanade's identifier: its settings and caches live in %LOCALAPPDATA%\<this>.
+/// Kanade's identifier: its settings and caches live in %LOCALAPPDATA%\<this>
+/// (and its window size and place in %APPDATA%\<this>).
 const APP_ID: &str = "app.kanade.player";
+/// The app's own files, which a downloaded piano pack may never replace.
+pub const PROTECTED: [&str; 4] = [APP_EXE, UNINSTALLER, MANIFEST, "sfizz.dll"];
 
 enum Origin {
     Packed(u64),
@@ -348,49 +351,71 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
         std::thread::sleep(Duration::from_millis(250));
     }
     let old = read_manifest(&dir);
+    // Every name must stay inside the install folder; a damaged payload is refused before anything is written.
+    let targets: Vec<PathBuf> = payload
+        .items
+        .iter()
+        .map(|i| payload::inside(&dir, &i.path).ok_or_else(|| format!("The installer is damaged ({} has an unsafe name). Download it again.", i.path)))
+        .collect::<Result<_, _>>()?;
+
+    // Before anything is copied, the install record lists the old files and the new ones,
+    // so an update that stops part-way can still be uninstalled completely.
+    let mut interim = Manifest {
+        version: old.as_ref().map_or_else(|| payload.version.clone(), |o| o.version.clone()),
+        files: old.as_ref().map(|o| o.files.clone()).unwrap_or_default(),
+        desktop: old.as_ref().and_then(|o| o.desktop.clone()),
+        start_menu: old.as_ref().and_then(|o| o.start_menu.clone()),
+        packs: old.as_ref().map(|o| o.packs.clone()).unwrap_or_default(),
+    };
+    add_files(&mut interim.files, payload.items.iter().map(|i| &i.path));
+    write_manifest(&dir, &interim)?;
 
     // 1. Files.
     let me = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut packed = File::open(&me).map_err(|e| e.to_string())?;
     let mut buf = vec![0u8; 1 << 20];
     let (mut done, mut last) = (0u64, Instant::now() - Duration::from_secs(1));
-    for item in &payload.items {
-        let target = dir.join(item.path.replace('/', "\\"));
+    for (item, target) in payload.items.iter().zip(&targets) {
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("Couldn't create {}: {e}", parent.display()))?;
         }
-        let mut out = File::create(&target).map_err(|e| format!("Couldn't write {}: {e}", target.display()))?;
-        let mut copied = 0u64;
-        let mut src: Box<dyn Read> = match &item.origin {
-            Origin::Packed(offset) => {
-                packed.seek(SeekFrom::Start(*offset)).map_err(|e| e.to_string())?;
-                Box::new((&mut packed).take(item.size))
+        replace_file(target, |out| {
+            let mut copied = 0u64;
+            let mut src: Box<dyn Read> = match &item.origin {
+                Origin::Packed(offset) => {
+                    packed.seek(SeekFrom::Start(*offset)).map_err(|e| e.to_string())?;
+                    Box::new((&mut packed).take(item.size))
+                }
+                Origin::File(p) => Box::new(File::open(p).map_err(|e| e.to_string())?),
+            };
+            loop {
+                let n = src.read(&mut buf).map_err(|e| format!("Couldn't read the installer: {e}"))?;
+                if n == 0 {
+                    break;
+                }
+                out.write_all(&buf[..n]).map_err(|e| format!("Couldn't write {}: {e}", target.display()))?;
+                copied += n as u64;
+                done += n as u64;
+                if last.elapsed() >= Duration::from_millis(33) {
+                    emit(app, "files", done, total, &item.path);
+                    last = Instant::now();
+                }
             }
-            Origin::File(p) => Box::new(File::open(p).map_err(|e| e.to_string())?),
-        };
-        loop {
-            let n = src.read(&mut buf).map_err(|e| format!("Couldn't read the installer: {e}"))?;
-            if n == 0 {
-                break;
+            if copied != item.size {
+                return Err(format!("The installer is damaged ({} is incomplete). Download it again.", item.path));
             }
-            out.write_all(&buf[..n]).map_err(|e| format!("Couldn't write {}: {e}", target.display()))?;
-            copied += n as u64;
-            done += n as u64;
-            if last.elapsed() >= Duration::from_millis(33) {
-                emit(app, "files", done, total, &item.path);
-                last = Instant::now();
-            }
-        }
-        if copied != item.size {
-            return Err(format!("The installer is damaged ({} is incomplete). Download it again.", item.path));
-        }
+            Ok(())
+        })?;
     }
     emit(app, "files", done, total, "");
 
     // 2. Pianos to download; an update keeps packs that haven't changed.
     let mut packs: Vec<PackRecord> = Vec::new();
     for remote in &payload.remote {
-        let kept = old.as_ref().and_then(|o| o.packs.iter().find(|p| p.sha256 == remote.sha256)).filter(|p| p.files.iter().all(|f| dir.join(f.replace('/', "\\")).is_file()));
+        let kept = old
+            .as_ref()
+            .and_then(|o| o.packs.iter().find(|p| p.sha256 == remote.sha256))
+            .filter(|p| p.files.iter().all(|f| payload::inside(&dir, f).is_some_and(|p| p.is_file())));
         if let Some(rec) = kept {
             packs.push(rec.clone());
             done += remote.size;
@@ -405,17 +430,22 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
             }
         })?;
         done = base + remote.size;
-        packs.push(PackRecord { sha256: remote.sha256.clone(), files: header.files.into_iter().map(|f| f.path).collect() });
+        let rec = PackRecord { sha256: remote.sha256.clone(), files: header.files.into_iter().map(|f| f.path).collect() };
+        add_files(&mut interim.files, rec.files.iter());
+        write_manifest(&dir, &interim)?;
+        packs.push(rec);
     }
     emit(app, "files", total, total, "");
     let mut all_files: Vec<String> = payload.items.iter().map(|i| i.path.clone()).collect();
     all_files.extend(packs.iter().flat_map(|p| p.files.iter().cloned()));
 
-    // Files from an older version that this one no longer has.
+    // Files from an older version that this one no longer has (only names inside the folder).
     if let Some(old) = &old {
         let keep: std::collections::HashSet<&str> = all_files.iter().map(String::as_str).collect();
         for f in old.files.iter().filter(|f| !keep.contains(f.as_str())) {
-            let _ = fs::remove_file(dir.join(f.replace('/', "\\")));
+            if let Some(p) = payload::inside(&dir, f) {
+                let _ = fs::remove_file(p);
+            }
         }
     }
 
@@ -423,12 +453,12 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
     emit(app, "finishing", 0, 3, "Uninstall Kanade.exe");
     let mut program = Vec::new();
     File::open(&me).and_then(|f| f.take(payload.exe_size.unwrap_or(u64::MAX)).read_to_end(&mut program)).map_err(|e| e.to_string())?;
-    fs::write(dir.join(UNINSTALLER), &program).map_err(|e| format!("Couldn't write the uninstaller: {e}"))?;
+    replace_file(&dir.join(UNINSTALLER), |out| out.write_all(&program).map_err(|e| format!("Couldn't write the uninstaller: {e}")))?;
 
     // 3. Shortcuts, registry, first-run settings.
     let paths = app.path();
     let desktop = opts.desktop.then(|| paths.desktop_dir().ok()).flatten().map(|d| d.join("Kanade.lnk"));
-    let start_menu = opts.start_menu.then(|| paths.data_dir().ok()).flatten().map(|d| d.join(r"Microsoft\Windows\Start Menu\Programs\Kanade.lnk"));
+    let start_menu = opts.start_menu.then(|| start_menu_dir(app)).flatten().map(|d| d.join("Kanade.lnk"));
     let seed = serde_json::json!({ "theme": opts.theme, "folders": opts.folders });
     if setup.test {
         // Test runs leave the system alone; the seed goes next to the files for inspection.
@@ -442,7 +472,9 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
         if let Some(old) = &old {
             for (was, now) in [(&old.desktop, &desktop), (&old.start_menu, &start_menu)] {
                 if let (Some(was), None) = (was, now) {
-                    let _ = fs::remove_file(was);
+                    if is_our_shortcut(app, was) {
+                        let _ = fs::remove_file(was);
+                    }
                 }
             }
         }
@@ -461,9 +493,57 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
         start_menu,
         packs,
     };
-    fs::write(dir.join(MANIFEST), serde_json::to_vec_pretty(&manifest).unwrap()).map_err(|e| e.to_string())?;
+    write_manifest(&dir, &manifest)?;
     emit(app, "finishing", 3, 3, "");
     Ok(())
+}
+
+/// Adds `new` to `files`, skipping names already there.
+fn add_files<'a>(files: &mut Vec<String>, new: impl Iterator<Item = &'a String>) {
+    let mut have: std::collections::HashSet<String> = files.iter().cloned().collect();
+    for f in new {
+        if have.insert(f.clone()) {
+            files.push(f.clone());
+        }
+    }
+}
+
+/// Writes the install record beside itself and renames it over, so it is never half-written.
+fn write_manifest(dir: &Path, manifest: &Manifest) -> Result<(), String> {
+    let tmp = dir.join(format!("{MANIFEST}.new"));
+    fs::write(&tmp, serde_json::to_vec_pretty(manifest).unwrap())
+        .and_then(|_| fs::rename(&tmp, dir.join(MANIFEST)))
+        .map_err(|e| format!("Couldn't write Kanade's install record: {e}"))
+}
+
+/// Writes `target` as "<name>.new" and renames it over the old file only once complete, so
+/// a failure part-way (a full disk, a pulled drive) never leaves a truncated kanade.exe.
+fn replace_file(target: &Path, write: impl FnOnce(&mut File) -> Result<(), String>) -> Result<(), String> {
+    let mut name = target.as_os_str().to_owned();
+    name.push(".new");
+    let tmp = PathBuf::from(name);
+    // The file is closed when the closure returns: Windows won't rename an open file.
+    let result = File::create(&tmp)
+        .map_err(|e| format!("Couldn't write {}: {e}", target.display()))
+        .and_then(|mut out| write(&mut out))
+        .and_then(|_| fs::rename(&tmp, target).map_err(|e| format!("Couldn't write {}: {e}", target.display())));
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
+fn start_menu_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path().data_dir().ok().map(|d| d.join(r"Microsoft\Windows\Start Menu\Programs"))
+}
+
+/// Whether `lnk` is a shortcut directly in the Desktop or Start Menu folder, the only places
+/// Setup puts them; an install record that names any other file is not acted on.
+fn is_our_shortcut(app: &AppHandle, lnk: &Path) -> bool {
+    let key = |p: &Path| p.to_string_lossy().trim_end_matches('\\').to_lowercase();
+    let folders = [app.path().desktop_dir().ok(), start_menu_dir(app)];
+    lnk.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+        && lnk.parent().is_some_and(|parent| folders.iter().flatten().any(|f| key(f) == key(parent)))
 }
 
 fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), String> {
@@ -475,18 +555,21 @@ fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), 
     emit(app, "finishing", 0, 2, "Shortcuts");
     if !setup.test {
         for lnk in [&manifest.desktop, &manifest.start_menu].into_iter().flatten() {
-            let _ = fs::remove_file(lnk);
+            if is_our_shortcut(app, lnk) {
+                let _ = fs::remove_file(lnk);
+            }
         }
         emit(app, "finishing", 1, 2, "Registry");
         system::unregister();
     }
 
-    // Only what the installer put there; anything the user added stays.
+    // Only what the installer put there; anything the user added stays. A name that could
+    // reach outside the install folder is skipped, whatever the record says.
     let total = manifest.files.len() as u64;
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut last = Instant::now() - Duration::from_secs(1);
     for (i, f) in manifest.files.iter().enumerate() {
-        let p = dir.join(f.replace('/', "\\"));
+        let Some(p) = payload::inside(&dir, f) else { continue };
         let _ = fs::remove_file(&p);
         let mut parent = p.parent();
         while let Some(d) = parent {
@@ -515,6 +598,10 @@ fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), 
     let _ = fs::remove_file(dir.join("first-run.test.json"));
     if !keep_data && !setup.test {
         let _ = fs::remove_dir_all(local_data(app).join(APP_ID));
+        // The remembered window size and place (Kanade's config folder is the roaming one).
+        if let Ok(roaming) = app.path().data_dir() {
+            let _ = fs::remove_dir_all(roaming.join(APP_ID));
+        }
     }
     // This exe and the folder go once the window closes.
     let mut files = Vec::new();
@@ -568,6 +655,13 @@ fn setup_test_auto() -> bool {
 }
 
 fn main() {
+    // Setup is usually run from Downloads, where a stray or planted DLL with a system DLL's
+    // name would otherwise be loaded ahead of the real one. From here on, DLLs come from
+    // System32 only (the /DEPENDENTLOADFLAG in build.rs covers the imports loaded before main).
+    unsafe {
+        use windows_sys::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
+    }
     let uninstalling = std::env::args().any(|a| a.eq_ignore_ascii_case("--uninstall"));
     let setup = Setup {
         mode: if uninstalling { Mode::Uninstall } else { Mode::Install },

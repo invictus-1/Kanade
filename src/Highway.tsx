@@ -3,12 +3,34 @@ import type { SongNote } from "./engine";
 import { layout } from "./keys";
 import { DEFAULT_NAMES, noteName, type NameOptions } from "./noteNames";
 
-/** Index of the first note that could still be visible at `t` (notes sorted by start). */
+/** Index of the first note that starts at or after `t` (notes sorted by start). */
 export function firstVisible(notes: SongNote[], t: number) {
   let lo = 0, hi = notes.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
     if (notes[mid].s < t) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * The latest end time among each note and all before it. It never goes down, so the first
+ * note still sounding at `t` is found by halving, however long the song's longest note is.
+ */
+export function endsBefore(notes: SongNote[]): Float64Array {
+  const out = new Float64Array(notes.length);
+  let m = -Infinity;
+  notes.forEach((n, i) => (out[i] = m = Math.max(m, n.s + n.d)));
+  return out;
+}
+
+/** Index of the first note that could still be sounding at `t`; `ends` from endsBefore. */
+export function firstSounding(ends: Float64Array, t: number) {
+  let lo = 0, hi = ends.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (ends[mid] <= t) lo = mid + 1;
     else hi = mid;
   }
   return lo;
@@ -58,6 +80,42 @@ interface Props {
 
 interface Colours { right: string; left: string; onRight: string; onLeft: string; line: string }
 
+/**
+ * Soft glows that look like canvas shadowBlur but cost three image copies each. A box of the
+ * note's width is blurred once into a small picture (per colour and width; a keyboard has only
+ * a couple of widths), then drawn in three pieces: the top and bottom as they are and the middle
+ * stretched to the note's height. `blur` is the shadowBlur it stands in for, in device pixels.
+ */
+export function glowPainter(g: CanvasRenderingContext2D, blur: number) {
+  const reach = Math.ceil(blur * 1.7);
+  const pictures = new Map<string, HTMLCanvasElement>();
+  // A tall box, so the middle row has the glow of a long note and the ends that of its ends.
+  const picture = (col: string, w: number, r: number) => {
+    const c = document.createElement("canvas");
+    c.width = w + 2 * reach;
+    c.height = 6 * reach;
+    const p = c.getContext("2d")!;
+    p.fillStyle = p.shadowColor = col;
+    p.shadowBlur = blur;
+    p.beginPath();
+    p.roundRect(reach, reach, w, 4 * reach, Math.min(r, w / 2));
+    p.fill();
+    return c;
+  };
+  /** A glow round the box, in drawing units of `unit` device pixels; corners of `radius` units. */
+  return (col: string, x: number, y: number, w: number, h: number, unit = 1, radius = 4) => {
+    const wp = Math.max(1, Math.round(w * unit)), r = Math.round(radius * unit), key = col + "|" + wp + "|" + r;
+    let img = pictures.get(key);
+    if (!img) pictures.set(key, (img = picture(col, wp, r)));
+    const m = reach / unit, ox = x - m, ow = w + 2 * m, oy = y - m, oh = h + 2 * m;
+    // The ends: the glow beyond the note and as far into it as the end still shows (less on short notes).
+    const end = Math.min((2 * reach) / unit, oh / 2);
+    g.drawImage(img, 0, 0, img.width, 2 * reach, ox, oy, ow, end);
+    if (oh > 2 * end) g.drawImage(img, 0, 3 * reach, img.width, 1, ox, oy + end, ow, oh - 2 * end);
+    g.drawImage(img, 0, 4 * reach, img.width, 2 * reach, ox, oy + oh - end, ow, end);
+  };
+}
+
 function readColours(el: Element): Colours {
   const s = getComputedStyle(el);
   const v = (n: string, f: string) => s.getPropertyValue(n).trim() || f;
@@ -68,10 +126,10 @@ function readColours(el: Element): Colours {
 export const Highway = memo(function Highway({ notes, getNow, from, to, windowSec, height, labels, labelScale = 1, names = DEFAULT_NAMES, scrub }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const display = useMemo(() => tidyNotes(notes), [notes]);
-  const maxDur = useMemo(() => display.reduce((m, n) => Math.max(m, n.d), 0), [display]);
+  const ends = useMemo(() => endsBefore(display), [display]);
   const map = useMemo(() => layout(from, to), [from, to]);
-  const live = useRef({ display, maxDur, map, from, to, windowSec, labels, labelScale, names, getNow });
-  live.current = { display, maxDur, map, from, to, windowSec, labels, labelScale, names, getNow };
+  const live = useRef({ display, ends, map, from, to, windowSec, labels, labelScale, names, getNow });
+  live.current = { display, ends, map, from, to, windowSec, labels, labelScale, names, getNow };
   const scrubRef = useRef(scrub);
   scrubRef.current = scrub;
 
@@ -97,13 +155,37 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
     // Repaint straight away, so a resize never shows a blank frame.
     const ro = new ResizeObserver(() => fit() && paint());
     ro.observe(c);
-    // Text widths at the current label size, measured once each.
-    const widths = new Map<string, number>();
-    const textW = (t: string) => {
-      const k = g.font + t;
-      let w = widths.get(k);
-      if (w == null) widths.set(k, (w = g.measureText(t).width));
-      return w;
+    // Moving the window to a screen with another scale (or zooming) changes the pixel ratio
+    // without resizing the box; refit then, and listen again for the new ratio.
+    let dprQuery: MediaQueryList | null = null;
+    const onDpr = () => {
+      fit() && paint();
+      watchDpr();
+    };
+    const watchDpr = () => {
+      dprQuery?.removeEventListener("change", onDpr);
+      dprQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`);
+      dprQuery.addEventListener("change", onDpr);
+    };
+    watchDpr();
+
+    // Sounding notes glow (canvas shadowBlur 14 was the look, but far too slow every frame).
+    const drawGlow = glowPainter(g, 14);
+
+    // Every key's names and their widths, worked out when the naming or the size changes.
+    let names: NameOptions | null = null, namesFs = 0;
+    const full: string[] = [], short: string[] = [];
+    const fullW = new Float32Array(128), shortW = new Float32Array(128);
+    const nameTable = (o: NameOptions, fs: number) => {
+      if (o === names && fs === namesFs) return;
+      names = o;
+      namesFs = fs;
+      for (let k = 0; k < 128; k++) {
+        full[k] = noteName(k, o, true);
+        short[k] = noteName(k, o);
+        fullW[k] = g.measureText(full[k]).width;
+        shortW[k] = g.measureText(short[k]).width;
+      }
     };
 
     let raf = 0;
@@ -129,11 +211,13 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
 
       const pps = H / L.windowSec;
       const fs = Math.round(10 * L.labelScale * 10) / 10;
-      g.font = `700 ${fs}px 'JetBrains Mono', ui-monospace, monospace`;
+      const font = `700 ${fs}px 'JetBrains Mono', ui-monospace, monospace`;
+      g.font = font;
       g.textAlign = "center";
       g.textBaseline = "alphabetic";
+      if (L.labels) nameTable(L.names, fs);
       const ns = L.display;
-      for (let i = firstVisible(ns, now - L.maxDur); i < ns.length; i++) {
+      for (let i = firstSounding(L.ends, now); i < ns.length; i++) {
         const n = ns[i];
         if (n.s > now + L.windowSec) break;
         if (n.s + n.d < now) continue;
@@ -144,19 +228,16 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
         const h = Math.max(4, bottom - top) - 1.5; // a hair of space between repeated notes
         if (h <= 0) continue;
         const x = (box.left / 100) * W + 1, w = (box.width / 100) * W - 2;
+        if (w <= 0) continue;
         const right = n.h === 1;
         const col = right ? colours.right : colours.left;
         const sounding = n.s <= now;
         const y = bottom - h;
+        if (sounding) drawGlow(col, x, y, w, h, dpr);
         g.beginPath();
         g.roundRect(x, y, w, h, Math.min(4, w / 3));
-        if (sounding) {
-          g.shadowColor = col;
-          g.shadowBlur = 14;
-        }
         g.fillStyle = col;
         g.fill();
-        g.shadowBlur = 0;
         if (box.black) {
           g.fillStyle = "rgba(0,0,0,0.16)";
           g.fill();
@@ -169,19 +250,17 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
           g.fillRect(x + 1, bottom - 2, w - 2, 2);
         }
         if (L.labels && h >= fs + 5) {
-          const full = noteName(n.k, L.names, true);
-          const short = noteName(n.k, L.names);
-          const text = textW(full) <= w - 2 ? full : textW(short) <= w - 1 ? short : null;
+          const k = n.k;
+          const text = fullW[k] <= w - 2 ? full[k] : shortW[k] <= w - 1 ? short[k] : null;
           g.fillStyle = right ? colours.onRight : colours.onLeft;
           if (text) g.fillText(text, x + w / 2, bottom - 3 - fs * 0.25);
           else {
             // Too wide for the note (a long name like "Sol" on a narrow key): set it a little
             // smaller rather than leave the note blank, but never too small to read.
-            const small = Math.floor(fs * ((w - 1) / textW(short)) * 10) / 10;
+            const small = Math.floor(fs * ((w - 1) / shortW[k]) * 10) / 10;
             if (small >= Math.max(7, fs * 0.6)) {
-              const font = g.font;
               g.font = `700 ${small}px 'JetBrains Mono', ui-monospace, monospace`;
-              g.fillText(short, x + w / 2, bottom - 3 - small * 0.25);
+              g.fillText(short[k], x + w / 2, bottom - 3 - small * 0.25);
               g.font = font;
             }
           }
@@ -193,6 +272,7 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
       cancelAnimationFrame(raf);
       ro.disconnect();
       themeWatch.disconnect();
+      dprQuery?.removeEventListener("change", onDpr);
     };
   }, []);
 
@@ -235,10 +315,10 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
   );
 });
 
-/** Keys the song is holding at `now`, coloured by hand; `skip` leaves out a hand's notes. */
-export function soundingKeys(notes: SongNote[], maxDur: number, now: number, skip?: (hand: 0 | 1) => boolean) {
+/** Keys the song is holding at `now`, coloured by hand; `ends` from endsBefore; `skip` leaves out a hand's notes. */
+export function soundingKeys(notes: SongNote[], ends: Float64Array, now: number, skip?: (hand: 0 | 1) => boolean) {
   const pressed: Record<number, "left" | "right"> = {};
-  for (let i = firstVisible(notes, now - maxDur); i < notes.length; i++) {
+  for (let i = firstSounding(ends, now); i < notes.length; i++) {
     const n = notes[i];
     if (n.s > now) break;
     if (n.s + n.d > now && !skip?.(n.h)) pressed[n.k] = n.h ? "right" : "left";

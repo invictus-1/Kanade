@@ -15,6 +15,8 @@ pub struct FolderWatch {
 impl FolderWatch {
     /// Replaces whatever was being watched.
     pub fn watch(&self, app: &AppHandle, folders: &[String]) -> Result<usize, String> {
+        // Held throughout: this runs off the main thread, and two calls mustn't interleave.
+        let mut current = self.current.lock().unwrap();
         let app = app.clone();
         let mut debouncer = new_debouncer(Duration::from_millis(900), move |res: DebounceEventResult| {
             let relevant = match res {
@@ -23,7 +25,9 @@ impl FolderWatch {
                     crate::library::is_midi(&e.path) || e.path.extension().is_none()
                 }),
                 Ok(_) => true,
-                Err(_) => false,
+                // Errors include the watcher losing events (a full buffer after a big copy):
+                // a rescan is the only way to catch up, so they count as a change too.
+                Err(_) => true,
             };
             if relevant {
                 let _ = app.emit("library-changed", ());
@@ -37,7 +41,7 @@ impl FolderWatch {
                 n += 1;
             }
         }
-        *self.current.lock().unwrap() = Some(debouncer);
+        *current = Some(debouncer);
         Ok(n)
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "kanade"
-version = "0.1.5"
+version = "0.2.0"
 description = "Kanade — play and listen to MIDI on a concert grand"
 edition = "2021"
 
@@ -20,4 +20,5 @@ serde_json = "1.0.154"
 sha2 = "0.10.9"
 tauri = { version = "2.13.0", features = [] }
 tauri-plugin-dialog = "2.9.0"
+tauri-plugin-single-instance = "2.5.5"
 ureq = "2.12.1"

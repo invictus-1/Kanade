@@ -139,15 +139,55 @@ pub fn shortcut(lnk: &Path, dir: &Path) -> Result<(), String> {
 /// Starts a hidden `cmd` that waits for this process to exit, then removes the files
 /// it could not delete while running (its own exe) and the folders left empty.
 /// `rd` without /s only removes empty folders, so nothing the user added is touched.
+///
+/// cmd and ping are run from System32 by full path (never found through the install
+/// folder or PATH), and cmd starts in System32 so it doesn't hold the install folder open.
+/// The paths reach the script through environment variables: cmd expands `%KANADE_RM_n%`
+/// once and doesn't expand the result again, so a "%" in a folder name stays literal
+/// (with /v:off, "!" does too), and inside quotes "&" or "^" are just characters.
 pub fn delete_after_exit(files: &[PathBuf], dirs: &[PathBuf]) {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    let mut script = String::from("ping 127.0.0.1 -n 3 > nul");
-    for f in files {
-        script.push_str(&format!(" & del /f /q {}", quoted(f)));
+    let system32 = system32();
+    let mut cmd = std::process::Command::new(system32.join("cmd.exe"));
+    let mut script = format!("{} 127.0.0.1 -n 3 > nul", quoted(&system32.join("PING.EXE")));
+    for (i, f) in files.iter().enumerate() {
+        script.push_str(&format!(" & del /f /q \"%KANADE_RM_F{i}%\""));
+        cmd.env(format!("KANADE_RM_F{i}"), f);
     }
-    for d in dirs {
-        script.push_str(&format!(" & rd {} 2> nul", quoted(d)));
+    for (i, d) in dirs.iter().enumerate() {
+        script.push_str(&format!(" & rd \"%KANADE_RM_D{i}%\" 2> nul"));
+        cmd.env(format!("KANADE_RM_D{i}"), d);
     }
-    let _ = std::process::Command::new("cmd").raw_arg("/d /c").raw_arg(&script).creation_flags(CREATE_NO_WINDOW).spawn();
+    // /s with the whole script in one more pair of quotes: cmd strips exactly those.
+    let _ = cmd.raw_arg("/d /v:off /s /c").raw_arg(format!("\"{script}\"")).current_dir(&system32).creation_flags(CREATE_NO_WINDOW).spawn();
+}
+
+/// `%SystemRoot%\System32`.
+fn system32() -> PathBuf {
+    let root = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    root.join("System32")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The clean-up script removes exactly the paths it was given, even when they hold
+    /// characters cmd would otherwise expand or act on.
+    #[test]
+    fn clean_up_takes_paths_literally() {
+        let dir = std::env::temp_dir().join(format!("kanade-rm-test-{} %PATH% & !OS! ^x", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Uninstall %USERNAME%.exe");
+        std::fs::write(&file, b"x").unwrap();
+        delete_after_exit(&[file.clone()], &[dir.clone()]);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while dir.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        let left = dir.exists();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!left, "the folder should have been removed");
+    }
 }

@@ -5,7 +5,7 @@
 //! playback and judged against what the player strikes. In wait mode the song
 //! stops at each of the player's chords until every key of it has been struck.
 
-use crate::midi::{Event, EventKind, Hand, Song};
+use crate::midi::{Event, EventKind, Hand, PracticeNotes, Song, PEDALS};
 use crate::sfizz::Synth;
 use std::sync::Arc;
 
@@ -15,8 +15,6 @@ const PERFECT: f64 = 0.07;
 const GOOD: f64 = 0.18;
 /// In wait mode, how early (real seconds) a key may be struck for the coming chord.
 const EARLY: f64 = 0.35;
-/// Notes this close together form one chord to wait for.
-const CHORD: f64 = 0.04;
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Practice {
@@ -35,6 +33,15 @@ impl Practice {
     }
     fn active(&self) -> bool {
         self.left || self.right
+    }
+    /// Which of the song's prepared note sets this choice uses.
+    fn set(&self) -> Option<usize> {
+        match (self.left, self.right) {
+            (true, false) => Some(0),
+            (false, true) => Some(1),
+            (true, true) => Some(2),
+            (false, false) => None,
+        }
     }
 }
 
@@ -80,12 +87,6 @@ impl Score {
     }
 }
 
-struct Gate {
-    time: f64,
-    /// Indexes into `expected`.
-    notes: Vec<usize>,
-}
-
 pub struct Sequencer {
     song: Option<Arc<Song>>,
     /// Next event to dispatch.
@@ -101,10 +102,11 @@ pub struct Sequencer {
     finished: bool,
 
     practice: Practice,
-    /// The player's notes: (start, key), sorted by start.
-    expected: Vec<(f64, u8)>,
+    /// Which of the song's prepared note sets practice uses (see `Practice::set`).
+    set: Option<usize>,
+    /// One flag per expected note: struck yet? Sized for the whole song when it arrives,
+    /// so changing hands never allocates on the audio thread.
     matched: Vec<bool>,
-    gates: Vec<Gate>,
     gate: usize,
     /// First expected note that could still be missed.
     miss_cursor: usize,
@@ -125,9 +127,8 @@ impl Sequencer {
             held: [false; 128],
             finished: false,
             practice: Practice::default(),
-            expected: Vec::new(),
+            set: None,
             matched: Vec::new(),
-            gates: Vec::new(),
             gate: 0,
             miss_cursor: 0,
             waiting: false,
@@ -149,6 +150,11 @@ impl Sequencer {
         self.finished = false;
         self.looping = None;
         let old = std::mem::replace(&mut self.song, song);
+        // The one allocation a new song needs; playback is stopped while it happens.
+        let notes = self.song.as_ref().map(|s| s.notes.len()).unwrap_or(0);
+        if self.matched.len() != notes {
+            self.matched = vec![false; notes];
+        }
         self.rebuild_practice();
         self.score = Score::default();
         old
@@ -179,6 +185,11 @@ impl Sequencer {
         self.song.as_ref().map(|s| s.duration).unwrap_or(0.0)
     }
 
+    /// For a new output device: positions are in seconds, so only the frame maths changes.
+    pub fn set_sample_rate(&mut self, sample_rate: f64) {
+        self.sample_rate = sample_rate;
+    }
+
     pub fn set_speed(&mut self, speed: f64) {
         self.speed = speed.clamp(0.1, 4.0);
     }
@@ -206,30 +217,30 @@ impl Sequencer {
         self.looping = range.filter(|(a, b)| b - a >= 0.25);
     }
 
+    /// Points practice at the song's prepared notes for the current hands. Never allocates.
     fn rebuild_practice(&mut self) {
-        self.expected.clear();
-        self.gates.clear();
-        if let Some(song) = self.song.as_ref() {
-            if self.practice.active() {
-                self.expected = song.notes.iter().filter(|n| self.practice.takes(n.hand)).map(|n| (n.start, n.key)).collect();
-                for (i, &(t, _)) in self.expected.iter().enumerate() {
-                    match self.gates.last_mut() {
-                        Some(g) if t - g.time < CHORD => g.notes.push(i),
-                        _ => self.gates.push(Gate { time: t, notes: vec![i] }),
-                    }
-                }
-            }
-        }
-        self.matched = vec![false; self.expected.len()];
+        self.set = if self.song.is_some() { self.practice.set() } else { None };
+        self.matched.iter_mut().for_each(|m| *m = false);
         self.sync_practice_cursors();
+    }
+
+    /// The notes practice is judging (empty when practice is off).
+    fn notes(song: Option<&Song>, set: Option<usize>) -> &PracticeNotes {
+        static NONE: PracticeNotes = PracticeNotes { expected: Vec::new(), gates: Vec::new() };
+        match (song, set) {
+            (Some(s), Some(i)) => &s.index.practice[i],
+            _ => &NONE,
+        }
     }
 
     /// Points the practice cursors at the current position (after a seek or loop).
     fn sync_practice_cursors(&mut self) {
         let p = self.position;
-        self.gate = self.gates.partition_point(|g| g.time < p - 1e-6);
-        self.miss_cursor = self.expected.partition_point(|e| e.0 < p - 1e-6);
-        for m in &mut self.matched[self.miss_cursor..] {
+        let pn = Self::notes(self.song.as_deref(), self.set);
+        self.gate = pn.gates.partition_point(|g| g.0 < p - 1e-6);
+        self.miss_cursor = pn.expected.partition_point(|e| e.0 < p - 1e-6);
+        let end = pn.expected.len().min(self.matched.len());
+        for m in &mut self.matched[self.miss_cursor.min(end)..end] {
             *m = false;
         }
         self.waiting = false;
@@ -262,30 +273,49 @@ impl Sequencer {
         }
     }
 
+    /// Moves to `seconds`, cutting everything that sounds (a jump, so no tails).
     pub fn seek(&mut self, synth: &mut Synth, seconds: f64) {
+        self.seek_with(Some(synth), seconds, true);
+    }
+
+    /// Moves without a piano loaded yet: the position still changes, ready for when one is.
+    pub fn seek_silent(&mut self, seconds: f64) {
+        self.seek_with(None, seconds, true);
+    }
+
+    /// `cut`: stop every voice at once. A loop's wrap only releases the song's notes,
+    /// so their tails ring on naturally instead of clicking off.
+    fn seek_with(&mut self, synth: Option<&mut Synth>, seconds: f64, cut: bool) {
         let Some(song) = self.song.clone() else { return };
-        self.release_all(synth);
-        synth.all_sound_off();
         // Negative positions give a lead-in: notes fall into view before the first one sounds.
         self.position = seconds.clamp(-10.0, song.duration);
         self.index = song.events.partition_point(|e| e.time < self.position);
         self.finished = false;
         self.sync_practice_cursors();
-        if self.playing {
-            self.restore_pedals(synth, 0);
+        if let Some(synth) = synth {
+            self.release_all(synth);
+            if cut {
+                synth.all_sound_off();
+            }
+            if self.playing {
+                self.restore_pedals(synth, 0);
+            }
         }
     }
 
     /// The player struck a key. Returns how it was judged, if practice is on.
     pub fn user_note_on(&mut self, key: u8) -> Option<Judgement> {
-        if !self.practice.active() || self.song.is_none() {
+        // Noodling while paused isn't judged.
+        if !self.practice.active() || self.song.is_none() || !self.playing {
             return None;
         }
         let p = self.position;
+        let song = self.song.clone();
+        let pn = Self::notes(song.as_deref(), self.set);
         let j = if self.practice.wait {
             // Any unplayed key of the coming chord, struck close enough to it.
-            let found = self.gates.get(self.gate).filter(|g| g.time - p <= EARLY * self.speed).and_then(|g| {
-                g.notes.iter().copied().find(|&i| !self.matched[i] && self.expected[i].1 == key).map(|i| (i, g.time))
+            let found = pn.gates.get(self.gate).filter(|g| g.0 - p <= EARLY * self.speed).and_then(|&(t, first, end)| {
+                (first..end).find(|&i| !self.matched[i] && pn.expected[i].1 == key).map(|i| (i, t))
             });
             match found {
                 Some((i, t)) => {
@@ -297,8 +327,8 @@ impl Sequencer {
         } else {
             // The nearest unplayed note of this key inside the timing window.
             let win = GOOD * self.speed;
-            let lo = self.expected.partition_point(|e| e.0 < p - win);
-            let best = self.expected[lo..]
+            let lo = pn.expected.partition_point(|e| e.0 < p - win);
+            let best = pn.expected[lo..]
                 .iter()
                 .enumerate()
                 .take_while(|(_, e)| e.0 <= p + win)
@@ -320,8 +350,8 @@ impl Sequencer {
     }
 
     /// True when every note of the coming chord has been struck.
-    fn gate_done(&self) -> bool {
-        self.gates.get(self.gate).map(|g| g.notes.iter().all(|&i| self.matched[i])).unwrap_or(true)
+    fn gate_done(&self, pn: &PracticeNotes) -> bool {
+        pn.gates.get(self.gate).map(|&(_, first, end)| self.matched[first..end].iter().all(|&m| m)).unwrap_or(true)
     }
 
     /// Dispatches every event that falls inside the next `frames` frames.
@@ -333,9 +363,10 @@ impl Sequencer {
         let Some(song) = self.song.clone() else { return };
         if let Some((a, b)) = self.looping {
             if self.position >= b {
-                self.seek(synth, a);
+                self.seek_with(Some(synth), a, false);
             }
         }
+        let pn = Self::notes(Some(&song), self.set);
         let span = frames as f64 / self.sample_rate * self.speed;
         let mut end = self.position + span;
         if let Some((_, b)) = self.looping {
@@ -346,13 +377,13 @@ impl Sequencer {
 
         // Wait mode: don't pass a chord the player hasn't played yet.
         if self.practice.wait && self.practice.active() {
-            while self.gate < self.gates.len() && self.gates[self.gate].time < end && self.gate_done() {
+            while self.gate < pn.gates.len() && pn.gates[self.gate].0 < end && self.gate_done(pn) {
                 self.gate += 1;
             }
             self.waiting = false;
-            if let Some(g) = self.gates.get(self.gate) {
-                if g.time < end {
-                    end = g.time.max(self.position);
+            if let Some(g) = pn.gates.get(self.gate) {
+                if g.0 < end {
+                    end = g.0.max(self.position);
                     self.waiting = true;
                 }
             }
@@ -373,9 +404,9 @@ impl Sequencer {
         // Notes the player let go by.
         if self.practice.active() && !self.practice.wait {
             let late = GOOD * self.speed;
-            while self.miss_cursor < self.expected.len() && self.expected[self.miss_cursor].0 + late < self.position {
+            while self.miss_cursor < pn.expected.len() && pn.expected[self.miss_cursor].0 + late < self.position {
                 if !self.matched[self.miss_cursor] {
-                    let key = self.expected[self.miss_cursor].1;
+                    let key = pn.expected[self.miss_cursor].1;
                     self.score.record(Judgement::Missed, key);
                 }
                 self.miss_cursor += 1;
@@ -384,11 +415,14 @@ impl Sequencer {
 
         if self.index >= events.len() && self.position >= song.duration && !self.waiting {
             if let Some((a, _)) = self.looping {
-                self.seek(synth, a);
+                self.seek_with(Some(synth), a, false);
             } else {
                 self.position = song.duration;
                 self.playing = false;
                 self.finished = true;
+                // A song that ends with the pedal down would otherwise sustain whatever the
+                // player plays next.
+                self.release_all(synth);
             }
         }
     }
@@ -419,16 +453,14 @@ impl Sequencer {
         }
     }
 
-    /// Re-sends the last value of each pedal before the current position.
+    /// Re-sends the last value of each pedal before the current position
+    /// (a binary search in the song's pedal index, not a scan of its events).
     fn restore_pedals(&mut self, synth: &mut Synth, delay: usize) {
         let Some(song) = self.song.as_ref() else { return };
-        for cc in [64u8, 66, 67] {
-            let last = song.events[..self.index].iter().rev().find_map(|e| match e.kind {
-                EventKind::Control { cc: c, value } if c == cc => Some(value),
-                _ => None,
-            });
-            if let Some(v) = last {
-                synth.cc(delay, cc, v);
+        for (cc, changes) in PEDALS.iter().zip(&song.index.pedals) {
+            let n = changes.partition_point(|c| c.0 < self.index);
+            if let Some(&(_, v)) = n.checked_sub(1).and_then(|i| changes.get(i)) {
+                synth.cc(delay, *cc, v);
             }
         }
     }
@@ -449,7 +481,9 @@ mod tests {
             events.push(Event { time: x.start + x.dur, kind: EventKind::NoteOff { key: x.key }, hand: Some(x.hand) });
         }
         events.sort_by(|a, b| a.time.total_cmp(&b.time));
-        Arc::new(Song { title: "t".into(), subtitle: None, duration: 2.5, events, notes, tracks: Vec::<TrackInfo>::new(), bpm: 120.0 })
+        let mut s = Song { title: "t".into(), subtitle: None, duration: 2.5, events, notes, tracks: Vec::<TrackInfo>::new(), bpm: 120.0, index: Default::default() };
+        s.prepare();
+        Arc::new(s)
     }
 
     fn run(seq: &mut Sequencer, synth: &mut Synth, seconds: f64) {
@@ -497,6 +531,36 @@ mod tests {
         assert!(seq.finished());
         let s = seq.score();
         assert_eq!((s.perfect, s.good, s.missed, s.wrong), (0, 1, 1, 0));
+    }
+
+    #[test]
+    fn keys_struck_while_paused_are_not_judged() {
+        let mut seq = Sequencer::new(48000.0);
+        seq.set_song(None, Some(song()));
+        seq.set_practice(None, Practice { left: false, right: true, wait: false });
+        assert_eq!(seq.user_note_on(72), None);
+        assert_eq!(seq.score().count, 0);
+    }
+
+    #[test]
+    fn seeking_before_a_piano_loads_still_moves() {
+        let mut seq = Sequencer::new(48000.0);
+        seq.set_song(None, Some(song()));
+        seq.seek_silent(1.5);
+        assert!((seq.position() - 1.5).abs() < 1e-9);
+        seq.seek_silent(99.0);
+        assert!((seq.position() - 2.5).abs() < 1e-9, "clamped to the end");
+    }
+
+    #[test]
+    fn changing_hands_keeps_the_match_buffer() {
+        let mut seq = Sequencer::new(48000.0);
+        seq.set_song(None, Some(song()));
+        let cap = seq.matched.capacity();
+        for p in [Practice { left: true, right: false, wait: false }, Practice { left: true, right: true, wait: true }, Practice::default()] {
+            seq.set_practice(None, p);
+            assert_eq!(seq.matched.capacity(), cap, "no reallocation on the audio thread");
+        }
     }
 
     #[test]

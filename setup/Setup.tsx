@@ -1,7 +1,8 @@
 // Kanade Setup: welcome → music → options → installing → ready, and the uninstaller's
 // confirm → removing → removed. All motion lives in Art.tsx and setup.css.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { K } from "../src/ds";
+import { live, type Live } from "../src/live";
 import { THEMES } from "../src/store";
 import Art from "./Art";
 import { api, fmtBytes, type Progress, type SetupInfo, type Suggestion } from "./api";
@@ -39,6 +40,22 @@ function Rise({ text, delay = 0, className }: { text: string; delay?: number; cl
   );
 }
 
+/** The big percentage: redraws only when the whole number changes. */
+function Percent({ shown }: { shown: Live<number> }) {
+  const pct = useSyncExternalStore(shown.subscribe, () => Math.floor(shown.get() * 100));
+  return <div className="big-pct"><span className="kd-mono">{pct}</span><small>%</small></div>;
+}
+
+/** The progress bar, in steps of a tenth of a percent (well under a pixel). */
+function Bar({ shown }: { shown: Live<number> }) {
+  const v = useSyncExternalStore(shown.subscribe, () => Math.round(shown.get() * 1000) / 10);
+  return (
+    <div className="kd-inst-progress big" role="progressbar" aria-valuenow={Math.round(v)} aria-valuemin={0} aria-valuemax={100}>
+      <span style={{ width: `${v}%` }} />
+    </div>
+  );
+}
+
 function Steps({ names, at }: { names: string[]; at: number }) {
   return (
     <ol className="kd-steps" style={{ ["--done" as string]: at / (names.length - 1) }}>
@@ -70,7 +87,10 @@ export default function Setup() {
   const [error, setError] = useState<string | null>(null);
   const [burst, setBurst] = useState(0);
   const [chord, setChord] = useState<number[]>([]);
-  const [shown, setShown] = useState(0);
+  // The shown fraction glides every frame: kept outside React state, so only the number, the bar
+  // and the lit keys redraw, not the whole window.
+  const [shown] = useState(() => live(0));
+  const [sweep] = useState(() => live(0));
   const samples = useRef<{ t: number; done: number }[]>([]);
   const [rate, setRate] = useState(0);
 
@@ -80,6 +100,10 @@ export default function Setup() {
   const stepNames = uninstalling ? ["Confirm", "Remove", "Done"] : updating ? ["Welcome", "Options", "Update", "Ready"] : ["Welcome", "Music", "Options", "Install", "Ready"];
   const stepAt = Math.max(0, flow.indexOf(stage === "failed" ? (uninstalling ? "removing" : "installing") : stage));
   const busy = stage === "installing" || stage === "removing";
+  const need = info?.bytes ?? 0;
+  const short = free != null && free < need + 64e6;
+  /** As the Install button: room on the drive and something to install. */
+  const canInstall = !short && !!info?.hasPayload;
 
   const go = useCallback((s: Stage, backwards = false) => { setBack(backwards); setStageRaw(s); }, []);
 
@@ -134,21 +158,24 @@ export default function Setup() {
   }, [go, uninstalling]);
 
   const fraction = progress ? (progress.phase !== "finishing" ? (progress.total ? progress.done / progress.total : 0) * 0.96 : 0.96 + 0.04 * (progress.done / Math.max(1, progress.total))) : 0;
-  // The shown percentage glides toward the real one.
+  // The shown percentage glides toward the real one; the keyboard's sweep follows it (backwards
+  // while uninstalling).
   useEffect(() => {
+    const sweepOf = (v: number) => (uninstalling ? (stage === "removed" ? 0 : busy ? 1 - v : 1) : busy || stage === "ready" ? v : 0);
+    sweep.set(sweepOf(shown.get()));
     if (!busy && stage !== "ready" && stage !== "removed") return;
     const target = stage === "ready" || stage === "removed" ? 1 : fraction;
     let raf = 0;
     const step = () => {
-      setShown((s) => {
-        const next = s + (target - s) * 0.12;
-        return Math.abs(target - next) < 0.0005 ? target : next;
-      });
-      raf = requestAnimationFrame(step);
+      const s = shown.get(), next = s + (target - s) * 0.12;
+      const v = Math.abs(target - next) < 0.0005 ? target : next;
+      shown.set(v);
+      sweep.set(sweepOf(v));
+      if (v !== target) raf = requestAnimationFrame(step);
     };
     raf = requestAnimationFrame(step);
     return () => cancelAnimationFrame(raf);
-  }, [fraction, busy, stage]);
+  }, [fraction, busy, stage, uninstalling, shown, sweep]);
 
   // The finale: the new piano plays a chord and the keys throw sparks.
   useEffect(() => {
@@ -165,7 +192,7 @@ export default function Setup() {
   const start = () => {
     setError(null);
     setProgress(null);
-    setShown(0);
+    shown.set(0);
     samples.current = [];
     if (uninstalling) {
       go("removing");
@@ -231,21 +258,23 @@ export default function Setup() {
     return () => clearTimeout(t);
   }, [info, stage, suggestions]);
 
-  // Enter continues, Escape goes back.
+  // Enter continues, Escape goes back; a held key acts once. Enter stops where the buttons
+  // would (no room, nothing to install) and never confirms removing Kanade: that takes a click.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.repeat) return;
       const el = e.target as HTMLElement;
-      if (e.key === "Enter" && el.tagName !== "BUTTON" && el.getAttribute("role") !== "switch" && el.tagName !== "INPUT") next();
+      if (e.key === "Enter" && el.tagName !== "BUTTON" && el.getAttribute("role") !== "switch" && el.tagName !== "INPUT") {
+        if (stage === "confirm" || (stage === "options" && !canInstall)) return;
+        next();
+      }
       if (e.key === "Escape") prev();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  const need = info?.bytes ?? 0;
-  const short = free != null && free < need + 64e6;
   const tempo = busy ? 1.2 + Math.min(1.8, rate / 150e6) : stage === "ready" || stage === "removed" ? 0.55 : 0.8;
-  const sweep = uninstalling ? (stage === "removed" ? 0 : busy ? 1 - shown : 1) : busy || stage === "ready" ? shown : 0;
 
   let pane: React.ReactNode = null;
   if (!info) pane = null;
@@ -331,7 +360,7 @@ export default function Setup() {
           <span className="fine">Installs for you only · no administrator needed{info.test && " · test run"}</span>
           <span className="grow" />
           <K.Button variant="ghost" onClick={prev}>Back</K.Button>
-          <K.Button variant="primary" icon="import" onClick={next} disabled={short || !info.hasPayload}>{updating ? "Update" : "Install"}</K.Button>
+          <K.Button variant="primary" icon="import" onClick={next} disabled={!canInstall}>{updating ? "Update" : "Install"}</K.Button>
         </div>
       </div>
     );
@@ -341,10 +370,8 @@ export default function Setup() {
     pane = (
       <div className="pane" key="busy">
         <h1 className="kd-inst-title phase" key={phaseTitle(p, uninstalling, info.quick)}>{phaseTitle(p, uninstalling, info.quick)}</h1>
-        <div className="big-pct"><span className="kd-mono">{Math.floor(shown * 100)}</span><small>%</small></div>
-        <div className="kd-inst-progress big" role="progressbar" aria-valuenow={Math.round(shown * 100)} aria-valuemin={0} aria-valuemax={100}>
-          <span style={{ width: `${shown * 100}%` }} />
-        </div>
+        <Percent shown={shown} />
+        <Bar shown={shown} />
         <div className="kd-inst-file">
           <span className="kd-mono kd-muted">{p?.file || " "}</span>
           {files && !uninstalling && p && <span className="kd-mono">{fmtBytes(p.done)} of {fmtBytes(p.total)}</span>}

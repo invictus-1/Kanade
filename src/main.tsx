@@ -1,11 +1,38 @@
-import { StrictMode } from "react";
+import { Component, StrictMode, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import "./fonts";
 import "./ds"; // design system: sets window.React, then loads the component bundle
 import "./app.css";
 import App from "./App";
+import { resetStored } from "./store";
+
+/** If the app breaks, a way out instead of a blank window. Plain markup: the design system may be what broke. */
+class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    const { error } = this.state;
+    if (!error) return this.props.children;
+    return (
+      <div className="crash" role="alert">
+        <h1>Something went wrong</h1>
+        <p>Kanade ran into a problem it couldn't get past. Reloading usually sorts it out. If it keeps happening, resetting clears Kanade's settings, favourites and progress; your MIDI files and pianos aren't touched.</p>
+        <code>{error.message}</code>
+        <div className="crash-actions">
+          <button type="button" className="is-primary" onClick={() => location.reload()}>Reload</button>
+          <button type="button" onClick={() => { resetStored(); location.reload(); }}>Reset settings and reload</button>
+        </div>
+      </div>
+    );
+  }
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <App />
+    <ErrorBoundary>
+      <App />
+    </ErrorBoundary>
   </StrictMode>,
 );

@@ -47,7 +47,8 @@ export function NoteNameOptions({ settings, update }: Props) {
         <span aria-hidden>Aa</span>
       </button>
       {open ? (
-        <div className="nn-pop" role="dialog" aria-label="Note names">
+        // A slider keeps the keyboard after a drag unless let go, and the player's keys stop working.
+        <div className="nn-pop" role="dialog" aria-label="Note names" onPointerUp={(e) => { if (e.target instanceof HTMLInputElement && e.target.type === "range") e.target.blur(); }}>
           <K.Toggle label="Note names" description="On the falling notes and the keys" checked={settings.labels} onChange={(v: boolean) => update({ labels: v })} />
           <div className={"nn-body" + (settings.labels ? "" : " is-off")}>
             <K.Slider label="Size" value={settings.noteSize} min={70} max={200} step={10} onChange={(v: number) => update({ noteSize: v })} format={(v: number) => (v === 100 ? "Standard" : `${v}%`)} />

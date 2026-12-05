@@ -1,19 +1,47 @@
 // Settings and history kept in localStorage under "kanade.*".
 import { useCallback, useState } from "react";
 
-export const stored = <T,>(key: string, fallback: T): T => {
+/** Checks a stored value: returns it (or a tidied copy) if it has the right shape, else undefined. */
+export type Check<T> = (v: unknown) => T | undefined;
+
+/** By default a stored value must be the same kind of thing as its fallback. */
+const sameKind = <T,>(fallback: T): Check<T> => (v) => {
+  if (fallback === undefined || fallback === null) return v as T;
+  if (Array.isArray(fallback)) return Array.isArray(v) ? (v as T) : undefined;
+  if (typeof fallback === "number") return typeof v === "number" && Number.isFinite(v) ? (v as T) : undefined;
+  if (typeof fallback === "object") return isObject(v) ? (v as T) : undefined;
+  return typeof v === typeof fallback ? (v as T) : undefined;
+};
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** A stored value; anything missing, unreadable or of the wrong shape gives the fallback. */
+export const stored = <T,>(key: string, fallback: T, check: Check<T> = sameKind(fallback)): T => {
   try {
     const v = localStorage.getItem("kanade." + key);
-    return v == null ? fallback : (JSON.parse(v) as T);
+    return v == null ? fallback : check(JSON.parse(v)) ?? fallback;
   } catch {
     return fallback;
   }
 };
-export const store = (key: string, v: unknown) => localStorage.setItem("kanade." + key, JSON.stringify(v));
+export const store = (key: string, v: unknown) => {
+  try {
+    localStorage.setItem("kanade." + key, JSON.stringify(v));
+  } catch {
+    /* storage full or blocked: the app carries on with what it has in memory */
+  }
+};
+
+/** Clears Kanade's own keys (and nothing else on the page's storage). */
+export function resetStored() {
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const k = localStorage.key(i);
+    if (k?.startsWith("kanade.")) localStorage.removeItem(k);
+  }
+}
 
 /** useState that survives restarts. */
-export function useStored<T>(key: string, fallback: T): [T, (v: T | ((old: T) => T)) => void] {
-  const [value, setValue] = useState<T>(() => stored(key, fallback));
+export function useStored<T>(key: string, fallback: T, check?: Check<T>): [T, (v: T | ((old: T) => T)) => void] {
+  const [value, setValue] = useState<T>(() => stored(key, fallback, check));
   const set = useCallback(
     (v: T | ((old: T) => T)) =>
       setValue((old) => {
@@ -68,14 +96,45 @@ export const DEFAULTS: Settings = {
   nameStyle: "letters", accidentals: "mixed",
 };
 
+const oneOf = <T extends string>(...values: T[]) => (v: unknown): T | undefined => (values.includes(v as T) ? (v as T) : undefined);
+const num = (lo: number, hi: number) => (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : undefined);
+const bool = (v: unknown) => (typeof v === "boolean" ? v : undefined);
+const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+
+/** What each setting may hold; a value that doesn't fit falls back to its default on its own. */
+const SETTING_CHECKS: { [K in keyof Settings]: (v: unknown) => Settings[K] | undefined } = {
+  theme: (v) => (THEMES.some((t) => t.id === v) ? (v as string) : undefined),
+  piano: text,
+  volume: num(0, 100),
+  folders: (v) => (Array.isArray(v) ? v.filter((f): f is string => typeof f === "string") : undefined),
+  effects: bool,
+  effect: oneOf<KeyEffect>("bloom", "ripple", "rise"),
+  intensity: oneOf<Intensity>("subtle", "normal", "vivid"),
+  labels: bool,
+  fullKeyboard: bool,
+  leadIn: num(0, 5),
+  window: num(1.2, 6),
+  hands: oneOf<Hands>("none", "left", "right", "both"),
+  wait: bool,
+  checkUpdates: bool,
+  noteSize: num(70, 200),
+  nameStyle: oneOf<NameStyle>("letters", "solfege"),
+  accidentals: oneOf<Accidentals>("mixed", "sharps", "flats"),
+};
+
 export function loadSettings(): Settings {
   // Earlier versions stored these one key at a time.
-  const legacy: Partial<Settings> = {};
+  const legacy: Record<string, unknown> = {};
   for (const k of ["theme", "piano", "volume", "effects", "labels", "fullKeyboard"] as const) {
     const v = stored<unknown>(k, undefined);
-    if (v !== undefined) (legacy as Record<string, unknown>)[k] = v;
+    if (v !== undefined) legacy[k] = v;
   }
-  const merged = { ...DEFAULTS, ...legacy, ...stored<Partial<Settings>>("settings", {}) };
+  const raw: Record<string, unknown> = { ...legacy, ...stored<Record<string, unknown>>("settings", {}) };
+  const merged = { ...DEFAULTS };
+  for (const k of Object.keys(DEFAULTS) as (keyof Settings)[]) {
+    const v = SETTING_CHECKS[k](raw[k]);
+    if (v !== undefined) (merged as Record<string, unknown>)[k] = v;
+  }
   // Version 2 turned on all 88 keys and note names for everyone, once; after that the
   // player's own choice stands.
   if (stored<number>("settingsVersion", 1) < 2) {
@@ -88,6 +147,12 @@ export function loadSettings(): Settings {
 }
 
 export interface Recent { path: string; at: number }
+
+/** Favourites: song paths. */
+export const checkPaths: Check<string[]> = (v) => (Array.isArray(v) ? v.filter((p): p is string => typeof p === "string") : undefined);
+/** Recently played songs, newest first. */
+export const checkRecents: Check<Recent[]> = (v) =>
+  Array.isArray(v) ? v.filter((r): r is Recent => isObject(r) && typeof r.path === "string" && typeof r.at === "number") : undefined;
 
 export const THEMES = [
   { id: "noir", name: "Noir", description: "Black and gold" },
@@ -116,6 +181,22 @@ export interface SongProgress {
 }
 export type ProgressMap = Record<string, SongProgress>;
 export const NEW_PROGRESS: SongProgress = { plays: 0, seconds: 0, lastAt: 0, completions: 0, bestAccuracy: null, bestSpeed: null, mastered: false };
+
+/** Progress per song; an entry with odd fields keeps what it can and starts the rest afresh. */
+export const checkProgress: Check<ProgressMap> = (v) => {
+  if (!isObject(v)) return undefined;
+  const n = (x: unknown, f: number) => (typeof x === "number" && Number.isFinite(x) ? x : f);
+  const orNull = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+  const out: ProgressMap = {};
+  for (const [path, p] of Object.entries(v)) {
+    if (!isObject(p)) continue;
+    out[path] = {
+      plays: n(p.plays, 0), seconds: n(p.seconds, 0), lastAt: n(p.lastAt, 0), completions: n(p.completions, 0),
+      bestAccuracy: orNull(p.bestAccuracy), bestSpeed: orNull(p.bestSpeed), mastered: p.mastered === true,
+    };
+  }
+  return out;
+};
 
 export function fmtDuration(seconds: number) {
   const m = Math.round(seconds / 60);

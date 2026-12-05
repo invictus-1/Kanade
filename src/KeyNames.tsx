@@ -1,3 +1,4 @@
+import { memo } from "react";
 import type { layout } from "./keys";
 import { noteName, type NameOptions } from "./noteNames";
 
@@ -32,7 +33,10 @@ function ems(text: string) {
  */
 const fit = (text: string, share: number) => ({ "--fit": ((share * 100) / ems(text)).toFixed(1) + "cqw" }) as React.CSSProperties;
 
-export function KeyNames({ map, from, to, height, scale, names, pressed = {} }: Props) {
+const NONE: Record<number, string> = {};
+
+/** Redrawn only when its props change (the player passes stable ones). */
+export const KeyNames = memo(function KeyNames({ map, from, to, height, scale, names, pressed = NONE }: Props) {
   const els = [];
   for (let m = from; m <= to; m++) {
     const b = map[m];
@@ -56,4 +60,4 @@ export function KeyNames({ map, from, to, height, scale, names, pressed = {} }: 
     }
   }
   return <div className="key-names" aria-hidden>{els}</div>;
-}
+});

@@ -1,7 +1,9 @@
 // The setup's art panel: notes of Bach's C major prelude fall onto a keyboard,
 // keys light up as files arrive, and finishing sets off a shower of sparks.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { K } from "../src/ds";
+import { glowPainter } from "../src/Highway";
+import type { Live } from "../src/live";
 
 type Hand = "left" | "right";
 interface FallingNote { midi: number; start: number; dur: number; hand: Hand }
@@ -24,6 +26,24 @@ function layout(from: number, to: number) {
   return { map, whites };
 }
 const GEO = layout(LOW, HIGH);
+/** Each key's centre, low to high: they only ever grow, so the keys under the sweep are the first few. */
+const CENTRES = Array.from({ length: HIGH - LOW + 1 }, (_, i) => GEO.map[LOW + i].left + GEO.map[LOW + i].width / 2);
+
+/** A spark's glow, drawn once: the shadow of a small dot with the dot itself left out. */
+function sparkGlow(col: string, dpr: number) {
+  const blur = 8 * dpr, r = 2 * dpr, half = Math.ceil(blur * 1.7 + r);
+  const c = document.createElement("canvas");
+  c.width = c.height = 2 * half;
+  const p = c.getContext("2d")!;
+  p.shadowColor = col;
+  p.shadowBlur = blur;
+  p.shadowOffsetX = 4 * half; // the dot sits off the picture; only its shadow lands on it
+  p.fillStyle = col;
+  p.beginPath();
+  p.arc(half - 4 * half, half, r, 0, Math.PI * 2);
+  p.fill();
+  return { img: c, half };
+}
 
 // Prelude in C, BWV 846 (public domain): each bar is one chord broken in the same figure.
 const BARS = [
@@ -50,8 +70,8 @@ export interface ArtProps {
   tempo: number;
   /** "fall" for installing, "rise" for uninstalling: notes leave the keys and float away. */
   direction: "fall" | "rise";
-  /** 0–1: how much of the keyboard is lit by the progress sweep. */
-  sweep: number;
+  /** 0–1: how much of the keyboard is lit by the progress sweep (changes every frame while installing). */
+  sweep: Live<number>;
   /** Keys held down regardless of the music (the finishing chord). */
   chord?: number[];
   /** Fades the falling notes out while true. */
@@ -110,6 +130,8 @@ export default function Art({ tempo, direction, sweep, chord, quiet, burst = 0, 
     const ro = new ResizeObserver(fit);
     ro.observe(c);
 
+    // Glows drawn from pictures: shadowBlur on every note and spark each frame was the slow part.
+    let dpr = 0, glow = glowPainter(ctx, 10), spark = sparkGlow("#000", 1), sparkCol = "";
     const frame = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
@@ -118,6 +140,12 @@ export default function Art({ tempo, direction, sweep, chord, quiet, burst = 0, 
       clock += dt * speed;
       alpha += ((L.quiet ? 0 : 1) - alpha) * Math.min(1, dt * 3);
       const { gold, royal, line, strong } = colours.current;
+      if (dpr !== devicePixelRatio || sparkCol !== gold) {
+        if (dpr !== devicePixelRatio) glow = glowPainter(ctx, 10 * devicePixelRatio);
+        dpr = devicePixelRatio;
+        sparkCol = gold;
+        spark = sparkGlow(gold, dpr);
+      }
       const W = c.width, H = c.height, hitY = H;
       const pps = 120 * devicePixelRatio; // pixels per second of music
       ctx.clearRect(0, 0, W, H);
@@ -156,8 +184,7 @@ export default function Art({ tempo, direction, sweep, chord, quiet, burst = 0, 
           if (bottom - top < 1) continue;
           const col = n.hand === "right" ? gold : royal;
           ctx.globalAlpha = alpha * fade * (k.black ? 0.95 : 0.85);
-          ctx.shadowColor = col;
-          ctx.shadowBlur = 10 * devicePixelRatio;
+          glow(col, x, top, w, bottom - top - devicePixelRatio, 1, 3 * devicePixelRatio);
           ctx.fillStyle = col;
           ctx.beginPath();
           ctx.roundRect(x, top, w, bottom - top - devicePixelRatio, 3 * devicePixelRatio);
@@ -189,14 +216,12 @@ export default function Art({ tempo, direction, sweep, chord, quiet, burst = 0, 
         s.y += s.vy * dt;
         const k = 1 - s.age / s.life;
         ctx.globalAlpha = k * k;
+        ctx.drawImage(spark.img, s.x - spark.half, s.y - spark.half);
         ctx.fillStyle = s.tone ? strong : gold;
-        ctx.shadowColor = gold;
-        ctx.shadowBlur = 8 * devicePixelRatio;
         ctx.beginPath();
         ctx.arc(s.x, s.y, s.size * (0.6 + 0.4 * k), 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.shadowBlur = 0;
       ctx.globalAlpha = 1;
 
       // Keys: the music while it plays, the chord on top.
@@ -210,15 +235,19 @@ export default function Art({ tempo, direction, sweep, chord, quiet, burst = 0, 
     return () => { cancelAnimationFrame(raf); ro.disconnect(); };
   }, [reduced]);
 
-  // Keys under the progress sweep are underlined in gold.
+  // Keys under the progress sweep are underlined in gold. The sweep moves every frame, but
+  // this redraws only when another key comes under it.
+  const lit = useSyncExternalStore(sweep.subscribe, () => {
+    const v = sweep.get();
+    let n = 0;
+    while (n < CENTRES.length && CENTRES[n] <= v) n++;
+    return n;
+  });
   const hints = useMemo(() => {
     const h: Record<number, Hand> = {};
-    for (let m = LOW; m <= HIGH; m++) {
-      const k = GEO.map[m];
-      if (k.left + k.width / 2 <= sweep) h[m] = "right";
-    }
+    for (let i = 0; i < lit; i++) h[LOW + i] = "right";
     return h;
-  }, [sweep]);
+  }, [lit]);
 
   return (
     <aside className="art" data-tauri-drag-region>

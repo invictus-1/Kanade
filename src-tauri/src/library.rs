@@ -90,16 +90,38 @@ pub struct Library {
     pub from_cache: usize,
 }
 
+/// A file that couldn't be read, remembered (like a song, by size and time) so a broken
+/// file isn't read again on every scan, only once it changes.
+#[derive(Serialize, Deserialize, Clone)]
+struct Failure {
+    path: String,
+    size: u64,
+    modified: u64,
+    error: String,
+}
+
+/// The cache as stored on disk.
+#[derive(Serialize, Deserialize, Default)]
+struct CacheFile {
+    songs: Vec<SongInfo>,
+    #[serde(default)]
+    failed: Vec<Failure>,
+}
+
 #[derive(Default)]
 pub struct Cache {
-    entries: HashMap<String, SongInfo>,
+    /// Both keyed by `key(path)`.
+    songs: HashMap<String, SongInfo>,
+    failed: HashMap<String, Failure>,
     file: Option<PathBuf>,
     loaded: bool,
+    /// Files the last scan actually read (rather than took from the cache).
+    parsed: usize,
 }
 
 impl Cache {
     pub fn new(file: Option<PathBuf>) -> Self {
-        Cache { entries: HashMap::new(), file, loaded: false }
+        Cache { file, ..Default::default() }
     }
 
     fn ensure_loaded(&mut self) {
@@ -109,43 +131,59 @@ impl Cache {
         self.loaded = true;
         if let Some(f) = &self.file {
             if let Ok(text) = std::fs::read_to_string(f) {
-                if let Ok(list) = serde_json::from_str::<Vec<SongInfo>>(&text) {
-                    self.entries = list.into_iter().map(|s| (s.path.clone(), s)).collect();
+                if let Ok(c) = serde_json::from_str::<CacheFile>(&text) {
+                    self.songs = c.songs.into_iter().map(|s| (key(Path::new(&s.path)), s)).collect();
+                    self.failed = c.failed.into_iter().map(|e| (key(Path::new(&e.path)), e)).collect();
                 }
             }
         }
     }
 
+    /// Writes a temporary file beside the cache and renames it over, so a crash or a full
+    /// disk part-way leaves the old cache rather than a truncated one.
     fn save(&self) {
-        if let Some(f) = &self.file {
-            if let Some(dir) = f.parent() {
-                let _ = std::fs::create_dir_all(dir);
-            }
-            let list: Vec<&SongInfo> = self.entries.values().collect();
-            if let Ok(text) = serde_json::to_string(&list) {
-                let _ = std::fs::write(f, text);
-            }
+        let Some(f) = &self.file else { return };
+        if let Some(dir) = f.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let c = CacheFile { songs: self.songs.values().cloned().collect(), failed: self.failed.values().cloned().collect() };
+        let Ok(text) = serde_json::to_string(&c) else { return };
+        let tmp = f.with_extension("json.tmp");
+        if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, f)).is_err() {
+            let _ = std::fs::remove_file(&tmp);
         }
     }
+}
+
+/// A path as Windows compares it: case and slash direction don't matter, so the same file
+/// reached two ways is one song with one cache entry. Display keeps the original path.
+fn key(p: &Path) -> String {
+    p.to_string_lossy().replace('/', "\\").to_lowercase()
 }
 
 pub fn is_midi(p: &Path) -> bool {
     p.extension().map(|x| matches!(x.to_ascii_lowercase().to_str(), Some("mid" | "midi" | "kar"))).unwrap_or(false)
 }
 
-fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize) {
+/// Collects MIDI files under `dir`. `budget` is the number of entries still allowed to be
+/// looked at, so a walk through an enormous tree stops.
+fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize, budget: &mut usize) {
     if depth > 12 {
         return;
     }
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
+        if *budget == 0 {
+            return;
+        }
+        *budget -= 1;
         let p = e.path();
         let hidden = p.file_name().map(|n| n.to_string_lossy().starts_with('.')).unwrap_or(false);
         if hidden {
             continue;
         }
         match e.file_type() {
-            Ok(t) if t.is_dir() => walk(&p, out, depth + 1),
+            Ok(t) if t.is_dir() => walk(&p, out, depth + 1, budget),
             Ok(t) if t.is_file() && is_midi(&p) => out.push(p),
             _ => {}
         }
@@ -190,41 +228,61 @@ fn relative_folder(path: &Path, root: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// A file to read: (file, its library folder, `key(file)`, size, modified).
+type Todo = (PathBuf, PathBuf, String, u64, u64);
+
+/// Reads one file; a panic in the MIDI reader is caught here and counts as a failed file,
+/// so one bad file can't lose the rest of its thread's share.
+fn read_song_safely(path: &Path, root: &Path) -> Result<SongInfo, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_song(path, root))).unwrap_or_else(|_| Err("the file couldn't be read".into()))
+}
+
 pub fn scan(folders: &[String], cache: &mut Cache, force: bool) -> Library {
     let started = Instant::now();
     cache.ensure_loaded();
     let mut roots = Vec::new();
-    let mut todo: Vec<(PathBuf, PathBuf)> = Vec::new(); // (file, root)
+    let mut todo: Vec<Todo> = Vec::new();
     let mut songs = Vec::new();
+    let mut failed = Vec::new();
     let mut from_cache = 0;
     let mut seen = std::collections::HashSet::new();
+    // Library folders not there right now (an unplugged drive): their cache entries are kept.
+    let mut absent: Vec<String> = Vec::new();
     for f in folders {
         let root = PathBuf::from(f);
         let name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| f.clone());
         if !root.is_dir() {
             roots.push(RootInfo { path: f.clone(), name, songs: 0, missing: true });
+            absent.push(key(&root).trim_end_matches('\\').to_string() + "\\");
             continue;
         }
         let mut files = Vec::new();
-        walk(&root, &mut files, 0);
+        let mut unlimited = usize::MAX;
+        walk(&root, &mut files, 0, &mut unlimited);
         let mut count = 0;
         for file in files {
-            let key = file.display().to_string();
+            let key = key(&file);
             if !seen.insert(key.clone()) {
                 continue; // the same file under two library folders
             }
             count += 1;
             let (size, modified) = stamp(&file);
-            match cache.entries.get(&key) {
-                Some(c) if !force && c.size == size && c.modified == modified => {
+            if !force {
+                if let Some(c) = cache.songs.get(&key).filter(|c| c.size == size && c.modified == modified) {
                     let mut c = c.clone();
+                    c.path = file.display().to_string();
                     c.root = root.display().to_string();
                     c.folder = relative_folder(&file, &root);
                     songs.push(c);
                     from_cache += 1;
+                    continue;
                 }
-                _ => todo.push((file, root.clone())),
+                if let Some(e) = cache.failed.get(&key).filter(|e| e.size == size && e.modified == modified) {
+                    failed.push(format!("{}: {}", file.display(), e.error));
+                    continue;
+                }
             }
+            todo.push((file, root.clone(), key, size, modified));
         }
         roots.push(RootInfo { path: f.clone(), name, songs: count, missing: false });
     }
@@ -232,26 +290,39 @@ pub fn scan(folders: &[String], cache: &mut Cache, force: bool) -> Library {
     // Read new and changed files on every core.
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(16);
     let chunk = todo.len().div_ceil(threads).max(1);
-    let results: Vec<(PathBuf, Result<SongInfo, String>)> = std::thread::scope(|s| {
+    let results: Vec<(usize, Result<SongInfo, String>)> = std::thread::scope(|s| {
         let handles: Vec<_> = todo
             .chunks(chunk)
-            .map(|part| s.spawn(move || part.iter().map(|(f, r)| (f.clone(), read_song(f, r))).collect::<Vec<_>>()))
+            .enumerate()
+            .map(|(n, part)| s.spawn(move || part.iter().enumerate().map(|(i, (f, r, ..))| (n * chunk + i, read_song_safely(f, r))).collect::<Vec<_>>()))
             .collect();
         handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
-    let mut failed = Vec::new();
-    for (file, r) in results {
+    for (i, r) in results {
+        let (file, _, key, size, modified) = &todo[i];
         match r {
             Ok(info) => {
-                cache.entries.insert(info.path.clone(), info.clone());
+                cache.failed.remove(key);
+                cache.songs.insert(key.clone(), info.clone());
                 songs.push(info);
             }
-            Err(e) => failed.push(format!("{}: {}", file.display(), e)),
+            Err(e) => {
+                failed.push(format!("{}: {}", file.display(), e));
+                cache.songs.remove(key);
+                cache.failed.insert(key.clone(), Failure { path: file.display().to_string(), size: *size, modified: *modified, error: e });
+            }
         }
     }
-    if !todo.is_empty() {
+    // Forget files that are gone (or whose folder left the library), except under absent folders.
+    let before = cache.songs.len() + cache.failed.len();
+    let keep = |k: &String| seen.contains(k) || absent.iter().any(|a| k.starts_with(a.as_str()));
+    cache.songs.retain(|k, _| keep(k));
+    cache.failed.retain(|k, _| keep(k));
+    // Written only when something changed, not on every scan.
+    if !todo.is_empty() || cache.songs.len() + cache.failed.len() != before {
         cache.save();
     }
+    cache.parsed = todo.len();
     songs.sort_by(|a, b| a.folder.to_lowercase().cmp(&b.folder.to_lowercase()).then(a.title.to_lowercase().cmp(&b.title.to_lowercase())));
     Library { roots, songs, failed, milliseconds: started.elapsed().as_millis() as u64, from_cache }
 }
@@ -270,8 +341,10 @@ pub fn suggest(candidates: Vec<PathBuf>) -> Vec<FolderSuggestion> {
         .into_iter()
         .filter(|p| p.is_dir())
         .filter_map(|p| {
+            // Candidates include the whole Music folder: look at no more than this many entries.
+            let mut budget = 20_000;
             let mut files = Vec::new();
-            walk(&p, &mut files, 0);
+            walk(&p, &mut files, 0, &mut budget);
             (!files.is_empty()).then(|| FolderSuggestion {
                 name: p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
                 path: p.display().to_string(),
@@ -307,6 +380,43 @@ mod tests {
         assert!(first.failed.is_empty());
         assert_eq!(second.from_cache, second.songs.len());
         assert_eq!(first.songs.len(), second.songs.len());
+        let _ = std::fs::remove_file(&file);
+    }
+
+    /// A broken file is read once and then remembered until it changes; the same folder
+    /// spelt with other case or slashes is the same folder; a deleted file is forgotten.
+    #[test]
+    fn broken_files_are_remembered() {
+        let dir = std::env::temp_dir().join(format!("kanade-library-fail-{}", std::process::id()));
+        let file = std::env::temp_dir().join(format!("kanade-library-fail-{}.json", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let broken = dir.join("Broken.MID");
+        std::fs::write(&broken, b"this is not a MIDI file").unwrap();
+        let folder = dir.display().to_string();
+
+        let mut cache = Cache::new(Some(file.clone()));
+        let first = scan(&[folder.clone()], &mut cache, false);
+        assert_eq!((first.failed.len(), cache.parsed), (1, 1));
+
+        // A fresh start takes the failure from the saved cache, and has nothing to save.
+        let saved = std::fs::metadata(&file).unwrap().modified().unwrap();
+        let mut fresh = Cache::new(Some(file.clone()));
+        let second = scan(&[folder.clone()], &mut fresh, false);
+        assert_eq!((second.failed.len(), fresh.parsed), (1, 0));
+        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), saved);
+
+        let other_spelling = folder.to_uppercase().replace('\\', "/");
+        let third = scan(&[other_spelling], &mut fresh, false);
+        assert_eq!((third.failed.len(), fresh.parsed), (1, 0));
+
+        scan(&[folder.clone()], &mut fresh, true);
+        assert_eq!(fresh.parsed, 1, "a forced rescan reads everything again");
+
+        std::fs::remove_file(&broken).unwrap();
+        let gone = scan(&[folder], &mut fresh, false);
+        assert!(gone.failed.is_empty() && fresh.failed.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_file(&file);
     }
 }

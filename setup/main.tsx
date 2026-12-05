@@ -1,5 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import "../src/fonts";
 import "../src/ds"; // design system: sets window.React, then loads the component bundle
 import "./setup.css";
 import Setup from "./Setup";

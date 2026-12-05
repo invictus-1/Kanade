@@ -122,7 +122,10 @@ impl MidiIn {
 
 fn handle(msg: &[u8], engine: Option<&Engine>, app: &AppHandle) {
     let (Some(&status), Some(&a)) = (msg.first(), msg.get(1)) else { return };
-    let b = msg.get(2).copied().unwrap_or(0);
+    // MIDI data bytes are 7-bit; a device (or driver) sending more must not reach the
+    // engine as key 200 or velocity 255.
+    let a = a & 0x7F;
+    let b = msg.get(2).copied().unwrap_or(0) & 0x7F;
     let cmd = match status & 0xF0 {
         0x90 if b > 0 => Some(Command::NoteOn(a, b)),
         0x80 | 0x90 => Some(Command::NoteOff(a)),
