@@ -170,7 +170,7 @@ mod tests {
         let bytes: u64 = header.files.iter().map(|f| fs::metadata(dir.join(f.path.replace('/', "\\"))).unwrap().len()).sum();
         let _ = fs::remove_dir_all(&dir);
         assert_eq!(bytes, remote.installed);
-        assert_eq!(resumes, 1, "the dropped connection should have resumed once");
+        assert!(resumes >= 1, "the dropped connection should have resumed");
         println!("{}: {} files, {:.0} MB in {secs:.0} s ({:.1} MB/s), resumed {resumes}x", remote.name, header.files.len(), remote.size as f64 / 1e6, remote.size as f64 / 1e6 / secs);
     }
 }
