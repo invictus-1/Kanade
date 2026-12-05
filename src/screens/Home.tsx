@@ -14,13 +14,15 @@ interface Props {
   onPlay: () => void;
   onContinue: () => void;
   onSettings: () => void;
+  /** The version waiting to be installed, if any. */
+  updateReady: string | null;
   onQuit: () => void;
   onOpen: (path: string) => void;
 }
 
-interface Item { id: string; label: string; hint: string; run: () => void }
+interface Item { id: string; label: string; hint: string; run: () => void; dot?: boolean }
 
-export function Home({ active, library, folders, recents, lastSong, hasSong, onPlay, onContinue, onSettings, onQuit, onOpen }: Props) {
+export function Home({ active, library, folders, recents, lastSong, hasSong, onPlay, onContinue, onSettings, updateReady, onQuit, onOpen }: Props) {
   const count = library?.songs.length ?? 0;
   const hours = library ? library.songs.reduce((t, s) => t + s.duration, 0) / 3600 : 0;
   const items: Item[] = [
@@ -31,7 +33,7 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
       run: onPlay,
     },
     ...(lastSong ? [{ id: "continue", label: hasSong ? "Continue" : "Resume", hint: lastSong.title, run: onContinue }] : []),
-    { id: "settings", label: "Settings", hint: "Folders, pianos, themes and effects", run: onSettings },
+    { id: "settings", label: "Settings", hint: updateReady ? `Kanade ${updateReady} is ready to install` : "Folders, pianos, themes and effects", run: onSettings, dot: !!updateReady },
     { id: "quit", label: "Quit", hint: "", run: onQuit },
   ];
   const [sel, setSel] = useState(0);
@@ -72,7 +74,7 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
               onFocus={() => setSel(i)}
               onClick={it.run}
             >
-              <span className="home-item-label">{it.label}</span>
+              <span className="home-item-label">{it.label}{it.dot ? <span className="upd-dot" role="img" aria-label="Update available" /> : null}</span>
               {it.hint ? <span className="home-item-hint">{it.hint}</span> : null}
             </button>
           ))}

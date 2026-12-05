@@ -69,6 +69,7 @@ export function SettingsScreen({ active, section, onSection, settings, update, p
             <button key={s.id} className={"side-item" + (s.id === section ? " is-on" : "")} aria-current={s.id === section || undefined} onClick={() => onSection(s.id)}>
               <K.Icon name={s.icon} size={18} />
               <span>{s.label}</span>
+              {s.id === "updates" && updateInfo?.newer ? <span className="upd-dot" role="img" aria-label="Update available" /> : null}
             </button>
           ))}
         </nav>
@@ -411,6 +412,10 @@ function UpdatesSection({ settings, update, updateInfo, onUpdateInfo }: Pick<Pro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => engine.on<UpdateProgress>("update-progress", setGot), []);
+  // Seen here, so the reminder pop-up can wait for its next turn.
+  useEffect(() => {
+    if (updateInfo?.newer) store("updateNoticeAt", Date.now());
+  }, [updateInfo]);
 
   const install = async () => {
     setError(null);
@@ -461,7 +466,7 @@ function UpdatesSection({ settings, update, updateInfo, onUpdateInfo }: Pick<Pro
       ) : null}
       <Group title="Automatic check">
         <div className="set-toggles">
-          <K.Toggle label="Check for updates when Kanade starts" description="At most once a day. Kanade only lets you know; nothing is installed until you choose to update." checked={settings.checkUpdates} onChange={(v: boolean) => update({ checkUpdates: v })} />
+          <K.Toggle label="Check for updates automatically" description="About twice a day. Kanade only lets you know; nothing is installed until you choose to update." checked={settings.checkUpdates} onChange={(v: boolean) => update({ checkUpdates: v })} />
         </div>
       </Group>
     </>

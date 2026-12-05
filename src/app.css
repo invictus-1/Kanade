@@ -76,6 +76,11 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .home-item.is-sel::after { transform: scaleX(1); }
 .home-item.is-quiet .home-item-label { font-size: 28px; line-height: 36px; }
 .home-item:focus-visible { outline: none; }
+/* A newer Kanade is waiting: a small gold dot beside Settings. */
+.upd-dot { display: inline-block; flex: none; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 22%, transparent); vertical-align: middle; animation: upd-pulse 2.4s var(--ease-smooth) infinite; }
+.home-item-label .upd-dot { width: 9px; height: 9px; margin-left: 12px; vertical-align: middle; position: relative; top: -0.08em; }
+@keyframes upd-pulse { 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--gold) 0%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .upd-dot { animation: none; } }
 .home-recent { display: flex; flex-direction: column; gap: var(--space-2); }
 .home-recent-row { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .recent-card { display: flex; flex-direction: column; gap: 2px; width: 188px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--surface) 75%, transparent); backdrop-filter: blur(6px); cursor: pointer; text-align: left; animation: kd-rise-in 600ms var(--ease-glide) both; transition: border-color var(--dur-quick) var(--ease-quick), transform var(--dur-smooth) var(--ease-spring); }
@@ -102,7 +107,7 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .side-resize:focus-visible { outline: none; }
 .lib-side { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow: auto; padding-right: 4px; animation: kd-rise-in var(--dur-glide) 60ms var(--ease-glide) both; }
 .side-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border: 0; border-radius: var(--radius-sm); background: none; cursor: pointer; text-align: left; color: var(--ink-muted); font-weight: 600; box-sizing: border-box; transition: background-color var(--dur-quick) var(--ease-quick), color var(--dur-quick) var(--ease-quick); }
-.side-item > span:not(.side-count):not(.tree-twist) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.side-item > span:not(.side-count):not(.tree-twist):not(.upd-dot) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .side-item:hover { background: var(--surface); color: var(--ink); }
 .side-item.is-on { background: var(--gold-soft); color: var(--ink); }
 .side-item.is-on .kd-icon { color: var(--gold-ink); }

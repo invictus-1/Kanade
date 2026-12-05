@@ -8,6 +8,7 @@ import { Home } from "./screens/Home";
 import { Library, LIBRARY_VIEW, type LibraryView } from "./screens/Library";
 import { SettingsScreen, type Section } from "./screens/Settings";
 import { Player } from "./screens/Player";
+import { CHECK_EVERY, NOTICE_EVERY, waitingUpdate } from "./updates";
 
 export type Screen = "home" | "library" | "settings" | "player";
 /** Deeper screens slide in from the right; going back reverses it. */
@@ -81,25 +82,39 @@ export default function App() {
   }, []);
 
   // ---------- updates ----------
-  // Once a day, a quiet look at GitHub for a newer release.
-  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  // A quiet look at GitHub every 12 hours (at startup, and while Kanade stays open). A newer
+  // version is remembered until it's installed, so the notice comes back if it was missed.
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(waitingUpdate);
+  const onUpdateInfo = useCallback((u: UpdateInfo) => {
+    setUpdateInfo(u);
+    store("updateWaiting", u.newer ? u : null);
+  }, []);
+  const updateReady = !!updateInfo?.newer;
   const openSettingsRef = useRef(openSettings);
   openSettingsRef.current = openSettings;
   useEffect(() => {
-    if (!settings.checkUpdates || Date.now() - stored<number>("updateCheckedAt", 0) < 20 * 3600e3) return;
-    const t = setTimeout(() => {
+    if (!settings.checkUpdates) return;
+    const look = () => {
+      if (Date.now() - stored<number>("updateCheckedAt", 0) < CHECK_EVERY) return;
       engine.checkUpdate().then((u) => {
         store("updateCheckedAt", Date.now());
-        setUpdateInfo(u);
-        if (u.newer) {
-          toast({ tone: "info", title: `Kanade ${u.latest} is available`, message: `You have ${u.current}. Updating keeps your pianos, songs and progress.`, action: "See what's new", onAction: () => openSettingsRef.current("updates") }, 15000);
-        }
+        onUpdateInfo(u);
       }).catch(() => {});
-    }, 4000);
+    };
+    const first = setTimeout(look, 4000);
+    const every = setInterval(look, 15 * 60e3);
+    return () => (clearTimeout(first), clearInterval(every));
+  }, [settings.checkUpdates, onUpdateInfo]);
+  // The notice: never over a song, at most every 12 hours while an update waits.
+  useEffect(() => {
+    if (!updateInfo?.newer || screen === "player" || screen === "settings" || Date.now() - stored<number>("updateNoticeAt", 0) < NOTICE_EVERY) return;
+    const u = updateInfo;
+    const t = setTimeout(() => {
+      store("updateNoticeAt", Date.now());
+      toast({ tone: "info", title: `Kanade ${u.latest} is ready`, message: `You have ${__APP_VERSION__}. Updating keeps your pianos, songs and progress.`, action: "See what's new", onAction: () => openSettingsRef.current("updates") }, 20000);
+    }, 2500);
     return () => clearTimeout(t);
-    // Only at startup.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [updateInfo, screen, toast]);
 
   // ---------- theme ----------
   useEffect(() => {
@@ -348,7 +363,7 @@ export default function App() {
           <Home
             active={active} library={library} folders={settings.folders} recents={recents} lastSong={lastSong} hasSong={!!song}
             onPlay={() => go("library")} onContinue={() => (song ? void resume() : lastSong && openPath(lastSong.path))}
-            onSettings={() => openSettings("library")} onQuit={quit} onOpen={openPath}
+            onSettings={() => openSettings(updateReady ? "updates" : "library")} updateReady={updateReady ? updateInfo!.latest : null} onQuit={quit} onOpen={openPath}
           />
         );
       case "library":
@@ -366,7 +381,7 @@ export default function App() {
           <SettingsScreen
             active={active} section={settingsSection} onSection={setSettingsSection} settings={settings} update={update}
             piano={piano} audio={audio} library={library} scanning={scanning} suggestions={suggestions} midi={midi} onMidi={chooseMidi}
-            updateInfo={updateInfo} onUpdateInfo={setUpdateInfo}
+            updateInfo={updateInfo} onUpdateInfo={onUpdateInfo}
             onRescan={() => scan(true)} onBack={back}
           />
         );
