@@ -23,6 +23,10 @@ struct Resuming {
     size: u64,
     body: Option<Box<dyn Read + Send + Sync>>,
     failures: u32,
+    /// Times the stream reconnected part-way through.
+    resumes: u32,
+    /// Tests: drop the connection once this many bytes have arrived.
+    drop_at: Option<u64>,
 }
 
 impl Resuming {
@@ -38,6 +42,9 @@ impl Resuming {
         })?;
         if self.pos > 0 && resp.status() != 206 {
             return Err(other("The download server can't resume, so the pianos would have to start over. Try again."));
+        }
+        if self.pos > 0 {
+            self.resumes += 1;
         }
         self.body = Some(Box::new(resp.into_reader()));
         Ok(())
@@ -70,6 +77,11 @@ impl Read for Resuming {
                     continue;
                 }
             }
+            if self.drop_at.is_some_and(|at| self.pos >= at) {
+                self.drop_at = None;
+                self.body = None;
+                continue;
+            }
             let want = buf.len().min((self.size - self.pos) as usize);
             match self.body.as_mut().unwrap().read(&mut buf[..want]) {
                 Ok(0) => self.fail(other("The download stopped early."))?,
@@ -99,13 +111,17 @@ impl<R: Read> Read for Hashed<R> {
 
 /// Downloads `remote` into `dir`. `progress(bytes_of_pack_read, file)` is called often.
 /// Returns the pack's header, which lists the files it installed.
-pub fn install_pack(remote: &Remote, dir: &Path, mut progress: impl FnMut(u64, &str)) -> Result<PackHeader, String> {
+pub fn install_pack(remote: &Remote, dir: &Path, progress: impl FnMut(u64, &str)) -> Result<PackHeader, String> {
+    install_pack_with(remote, dir, None, progress).map(|(h, _)| h)
+}
+
+fn install_pack_with(remote: &Remote, dir: &Path, drop_at: Option<u64>, mut progress: impl FnMut(u64, &str)) -> Result<(PackHeader, u32), String> {
     let agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(30))
         .user_agent(concat!("Kanade-Setup/", env!("CARGO_PKG_VERSION")))
         .build();
-    let stream = Resuming { agent, url: remote.url.clone(), pos: 0, size: remote.size, body: None, failures: 0 };
+    let stream = Resuming { agent, url: remote.url.clone(), pos: 0, size: remote.size, body: None, failures: 0, resumes: 0, drop_at };
     let mut r = Hashed { inner: stream, hash: Sha256::new() };
     let header = read_pack_header(&mut r).map_err(|e| e.to_string())?;
     let mut buf = vec![0u8; 1 << 20];
@@ -134,5 +150,27 @@ pub fn install_pack(remote: &Remote, dir: &Path, mut progress: impl FnMut(u64, &
     if r.inner.pos != remote.size || digest != remote.sha256 {
         return Err("The piano download was damaged on the way. Try again.".into());
     }
-    Ok(header)
+    Ok((header, r.inner.resumes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Downloads a published pack through a connection that drops part-way:
+    ///   KANADE_TEST_PACK=dist-installer/pianos/salamander.pack.json cargo test --release -p kanade-setup download
+    #[test]
+    fn download_resumes_and_verifies() {
+        let Ok(json) = std::env::var("KANADE_TEST_PACK") else { return };
+        let remote: Remote = serde_json::from_slice(&fs::read(json).unwrap()).unwrap();
+        let dir = std::env::temp_dir().join(format!("kanade-pack-test-{}", std::process::id()));
+        let started = std::time::Instant::now();
+        let (header, resumes) = install_pack_with(&remote, &dir, Some(remote.size / 3), |_, _| {}).expect("download");
+        let secs = started.elapsed().as_secs_f64();
+        let bytes: u64 = header.files.iter().map(|f| fs::metadata(dir.join(f.path.replace('/', "\\"))).unwrap().len()).sum();
+        let _ = fs::remove_dir_all(&dir);
+        assert_eq!(bytes, remote.installed);
+        assert_eq!(resumes, 1, "the dropped connection should have resumed once");
+        println!("{}: {} files, {:.0} MB in {secs:.0} s ({:.1} MB/s), resumed {resumes}x", remote.name, header.files.len(), remote.size as f64 / 1e6, remote.size as f64 / 1e6 / secs);
+    }
 }
