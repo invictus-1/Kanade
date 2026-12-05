@@ -16,7 +16,7 @@
 - **Pianos** (`instruments/`, CC BY 3.0, credit shown in the app):
   - Accurate-Salamander v6.2e, `sfz_daw` flat set: the default.
   - Salamander Grand V3, FLAC.
-- **sfizz 1.2.3** (`third_party/sfizz`, built with the VS 2022 generator into `build-vs/`). The engine build copies `sfizz.dll` next to the binaries.
+- **sfizz 1.2.3** (`third_party/sfizz`, built with the VS 2022 generator into `build-vs/`, with `/d1trimfile:<repo folder>\` so the DLL holds no absolute source paths; the exact command is in `engine/build.rs`). The engine build copies `sfizz.dll` next to the binaries.
 - **Engine** (`engine/`):
   - SFZ sampler wrapper and MIDI loader. The loader handles tempo maps and pedals, and assigns hands by track/channel part, falling back to a split at middle C.
   - Sample-accurate sequencer with lead-in, seek and speed.

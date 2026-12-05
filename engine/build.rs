@@ -12,7 +12,7 @@ fn main() {
     let dll = build.join("bin/Release/sfizz.dll");
     if !lib_dir.join("sfizz.lib").exists() || !dll.exists() {
         panic!(
-            "sfizz is not built. Run:\n  cmake -S third_party/sfizz -B third_party/sfizz/build-vs -G \"Visual Studio 17 2022\" -A x64 -DSFIZZ_SHARED=ON -DSFIZZ_JACK=OFF -DPLUGIN_LV2=OFF -DPLUGIN_VST3=OFF\n  cmake --build third_party/sfizz/build-vs --config Release\n(looked in {})",
+            "sfizz is not built. Run:\n  cmake -S third_party/sfizz -B third_party/sfizz/build-vs -G \"Visual Studio 17 2022\" -A x64 -DSFIZZ_SHARED=ON -DSFIZZ_JACK=OFF -DPLUGIN_LV2=OFF -DPLUGIN_VST3=OFF \"-DCMAKE_CXX_FLAGS=/DWIN32 /D_WINDOWS /GR /EHsc /d1trimfile:<this folder>\\\" \"-DCMAKE_C_FLAGS=/DWIN32 /D_WINDOWS /d1trimfile:<this folder>\\\" \"-DCMAKE_SHARED_LINKER_FLAGS=/machine:x64 /PDBALTPATH:sfizz.pdb\"\n  cmake --build third_party/sfizz/build-vs --config Release\n(looked in {})",
             build.display()
         );
     }

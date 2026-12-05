@@ -20,6 +20,18 @@ if (-not $PackOnly) {
     if ($LASTEXITCODE) { throw "app frontend build failed" }
     npm run build:setup
     if ($LASTEXITCODE) { throw "setup frontend build failed" }
+    # Published binaries mustn't carry this PC's folder names (they hold the Windows user name):
+    # remap source paths and keep only the .pdb's file name. Separated by 0x1f so paths may hold spaces.
+    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+    $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE ".rustup" }
+    # rustc applies the last prefix that matches, so the broad one goes first.
+    $env:CARGO_ENCODED_RUSTFLAGS = @(
+        "--remap-path-prefix=$env:USERPROFILE=user",
+        "--remap-path-prefix=$cargoHome=cargo",
+        "--remap-path-prefix=$rustupHome=rustup",
+        "--remap-path-prefix=$root=kanade",
+        "-Clink-arg=/PDBALTPATH:%_PDB%"
+    ) -join [char]0x1f
     # custom-protocol embeds the built pages instead of pointing at a dev server.
     cargo build --release -p kanade --features tauri/custom-protocol
     if ($LASTEXITCODE) { throw "app build failed" }
@@ -63,5 +75,11 @@ $instruments = $pianoSets | ForEach-Object { "instruments/$($_.name)=$root\instr
 & $pack setup "$rel\kanade-setup.exe" $offline $version @app @instruments
 if ($LASTEXITCODE) { throw "packing the offline installer failed" }
 
+# Nothing published may name this PC's user folder.
+# (The offline installer is these plus the piano files, which hold no paths.)
+foreach ($f in @($web, "$rel\kanade-setup.exe", "$rel\kanade.exe", "$rel\sfizz.dll")) {
+    $hits = [regex]::Matches([IO.File]::ReadAllText($f, [Text.Encoding]::Latin1), [regex]::Escape($env:USERPROFILE), "IgnoreCase").Count
+    if ($hits) { throw "$f still contains $hits paths under $env:USERPROFILE" }
+}
 Get-ChildItem $out -Recurse -File | Where-Object { $_.Extension -in ".exe", ".pack" } |
     Select-Object @{ n = "File"; e = { $_.FullName.Substring($out.Length + 1) } }, @{ n = "MB"; e = { [math]::Round($_.Length / 1MB, 1) } }
