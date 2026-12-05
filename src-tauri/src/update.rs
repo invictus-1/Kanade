@@ -13,7 +13,29 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
-const REPO: &str = "invictus-1/kanade";
+const REPO: &str = "invictus-1/Kanade";
+
+/// True when `url` starts with `prefix`, ignoring case: GitHub owner and repository names are
+/// case-insensitive, and its download links follow the repository's current spelling.
+fn starts_with_ci(url: &str, prefix: &str) -> bool {
+    url.get(..prefix.len()).is_some_and(|p| p.eq_ignore_ascii_case(prefix))
+}
+
+/// The web installer among a release's assets (small; the pianos already installed are kept),
+/// never the offline one, and only from Kanade's own repository.
+fn web_installer(release: &Value) -> Option<Asset> {
+    let prefix = format!("https://github.com/{REPO}/releases/download/");
+    release["assets"].as_array().into_iter().flatten().find_map(|a| {
+        let name = a["name"].as_str()?.to_ascii_lowercase();
+        let url = a["browser_download_url"].as_str()?;
+        let wanted = name.starts_with("kanade") && name.contains("setup") && name.ends_with(".exe") && !name.contains("offline");
+        (wanted && starts_with_ci(url, &prefix)).then(|| Asset {
+            url: url.to_string(),
+            size: a["size"].as_u64().unwrap_or(0),
+            sha256: a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_ascii_lowercase),
+        })
+    })
+}
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -75,18 +97,7 @@ fn latest() -> Result<(UpdateInfo, Option<Asset>), String> {
     let tag = s("tag_name");
     let current = env!("CARGO_PKG_VERSION").to_string();
     let newer = matches!((version(&tag), version(&current)), (Some(a), Some(b)) if a > b);
-    // The web installer (small; the pianos already installed are kept), never the offline one.
-    let prefix = format!("https://github.com/{REPO}/releases/download/");
-    let asset = r["assets"].as_array().into_iter().flatten().find_map(|a| {
-        let name = a["name"].as_str()?.to_ascii_lowercase();
-        let url = a["browser_download_url"].as_str()?;
-        let wanted = name.starts_with("kanade") && name.contains("setup") && name.ends_with(".exe") && !name.contains("offline");
-        (wanted && url.starts_with(&prefix)).then(|| Asset {
-            url: url.to_string(),
-            size: a["size"].as_u64().unwrap_or(0),
-            sha256: a["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(str::to_ascii_lowercase),
-        })
-    });
+    let asset = web_installer(&r);
     let info = UpdateInfo {
         current,
         latest: tag.trim_start_matches(['v', 'V']).to_string(),
@@ -205,7 +216,7 @@ async fn download_and_run(app: AppHandle) -> Result<(), String> {
 /// Opens the release page in the default browser (only pages of Kanade's own repository).
 #[tauri::command]
 pub fn open_release_page(url: String) -> Result<(), String> {
-    if !url.starts_with(&format!("https://github.com/{REPO}/")) || url.contains(['"', ' ', '^', '&']) {
+    if !starts_with_ci(&url, &format!("https://github.com/{REPO}/")) || url.contains(['"', ' ', '^', '&']) {
         return Err("That isn't a Kanade release page.".into());
     }
     // By full path, so no explorer.exe in the current folder or on PATH is picked up instead.
@@ -234,6 +245,25 @@ mod tests {
         assert!(!verifiable(&asset(0, Some(&"ab".repeat(32)))));
         assert!(!verifiable(&asset(10, Some("abc"))));
         assert!(!verifiable(&asset(10, Some(&"zz".repeat(32)))));
+    }
+
+    #[test]
+    fn installer_found_whatever_the_repository_spelling() {
+        let release = |base: &str| {
+            serde_json::json!({ "assets": [
+                { "name": "Kanade.Setup.0.2.0.Offline.exe", "browser_download_url": format!("{base}/v0.2.0/Kanade.Setup.0.2.0.Offline.exe"), "size": 9 },
+                { "name": "Kanade.Setup.0.2.0.exe", "browser_download_url": format!("{base}/v0.2.0/Kanade.Setup.0.2.0.exe"), "size": 5, "digest": format!("sha256:{}", "AB".repeat(32)) },
+            ]})
+        };
+        for base in ["https://github.com/invictus-1/Kanade/releases/download", "https://github.com/invictus-1/kanade/releases/download", "https://github.com/INVICTUS-1/KANADE/releases/download"] {
+            let a = web_installer(&release(base)).expect(base);
+            assert!(a.url.ends_with("/Kanade.Setup.0.2.0.exe"));
+            assert_eq!((a.size, a.sha256.as_deref()), (5, Some("ab".repeat(32).as_str())));
+        }
+        // Someone else's repository, or a look-alike name, is never used.
+        assert!(web_installer(&release("https://github.com/someone/kanade/releases/download")).is_none());
+        assert!(web_installer(&release("https://github.com/invictus-1/kanade-x/releases/download")).is_none());
+        assert!(!starts_with_ci("https://github.com/invictus-1/Kanad", "https://github.com/invictus-1/Kanade/"));
     }
 
     /// Asks the live GitHub API: `cargo test -p kanade update -- --ignored --nocapture`

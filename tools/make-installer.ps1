@@ -9,7 +9,7 @@
 #
 # The packs are deterministic, so rebuilding them gives the same SHA-256 as the published ones.
 # If the pianos ever change, bump $PianoTag so old installers keep pointing at the old packs.
-param([switch]$PackOnly, [switch]$Pianos, [string]$Repo = "invictus-1/kanade", [string]$PianoTag = "pianos-1")
+param([switch]$PackOnly, [switch]$Pianos, [string]$Repo = "invictus-1/Kanade", [string]$PianoTag = "pianos-1")
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root

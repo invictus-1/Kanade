@@ -1,6 +1,6 @@
 [package]
 name = "kanade-setup"
-version = "0.2.0"
+version = "0.2.1"
 description = "Kanade Setup"
 edition = "2021"
 
