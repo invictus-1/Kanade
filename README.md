@@ -70,7 +70,7 @@ Point Kanade at your MIDI folders once. It keeps them up to date as files arrive
 
 - **Five themes**: Noir (the default black and gold), Ivory, Amethyst, Velvet and Rosewood.
 - **Key effects** when a note lands: Bloom, Ripple or Rise, at subtle, normal or vivid strength.
-- **Note names** on the falling notes and the keys, at any size from 70% to 200%, or turned off.
+- **Note names** on the falling notes and the keys: letters (C D E) or solfège (Do Re Mi), sharps, flats or both, at any size from 70% to 200%, or turned off. Change them mid-song with the **Aa** button.
 - **All 88 keys** or just the song's range, with as much or as little of the music ahead as you like.
 - **Full screen** with `F11`. Kanade remembers its size, place and full-screen state for next time.
 

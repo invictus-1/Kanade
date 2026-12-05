@@ -4,6 +4,11 @@ import { K } from "../ds";
 import { engine, inTauri, type AudioInfo, type FolderSuggestion, type Library, type MidiDevices, type UpdateInfo, type UpdateProgress, type WindowPrefs } from "../engine";
 import { store, stored, THEMES, type Intensity, type KeyEffect, type Settings } from "../store";
 import type { PianoState } from "../App";
+import { layout } from "../keys";
+import { KeyNames } from "../KeyNames";
+import { ACCIDENTALS, NAME_STYLES, type Accidentals, type NameStyle } from "../noteNames";
+
+const PREVIEW_MAP = layout(48, 72);
 
 export type Section = "library" | "sound" | "appearance" | "playback" | "updates" | "about";
 const SECTIONS: { id: Section; label: string; icon: "folder" | "headphones" | "palette" | "keys" | "import" | "info" }[] = [
@@ -258,9 +263,19 @@ function AppearanceSection({ settings, update }: Pick<Props, "settings" | "updat
         <div className={"set-slider" + (settings.labels ? "" : " is-off")}>
           <K.Slider label="Note name size" value={settings.noteSize} min={70} max={200} step={10} onChange={(v: number) => update({ noteSize: v })} format={(v: number) => (v === 100 ? "Standard" : `${v}%`)} />
         </div>
-        <div className="set-preview note-size-preview" aria-hidden>
-          <K.Keyboard low={48} high={72} pressed={{ 60: "right", 55: "left" }} height={110} effect="off" labels={settings.labels ? "all" : "c"} label="Note name preview" />
+        <div className={"set-inline" + (settings.labels ? "" : " is-off")}>
+          <K.SegmentedControl label="Names" value={settings.nameStyle} onChange={(v: string) => update({ nameStyle: v as NameStyle })} options={NAME_STYLES} />
+          <K.SegmentedControl label="Black keys" value={settings.accidentals} onChange={(v: string) => update({ accidentals: v as Accidentals })} options={ACCIDENTALS} />
         </div>
+        <div className="set-preview note-size-preview" aria-hidden>
+          <div className="keys-preview">
+            <K.Keyboard low={48} high={72} pressed={{ 60: "right", 55: "left" }} height={110} effect="off" labels={settings.labels ? "none" : "c"} label="Note name preview" />
+            {settings.labels ? (
+              <KeyNames map={PREVIEW_MAP} from={48} to={72} height={110} scale={settings.noteSize / 100} names={{ style: settings.nameStyle, accidentals: settings.accidentals }} pressed={{ 60: "right", 55: "left" }} />
+            ) : null}
+          </div>
+        </div>
+        <span className="kd-muted set-note">Also in the player: the <b>Aa</b> button beside the keyboard switch.</span>
       </Group>
       <WindowGroup />
     </>

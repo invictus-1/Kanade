@@ -26,6 +26,8 @@ export function useStored<T>(key: string, fallback: T): [T, (v: T | ((old: T) =>
   return [value, set];
 }
 
+import type { Accidentals, NameStyle } from "./noteNames";
+
 export type KeyEffect = "bloom" | "ripple" | "rise";
 export type Intensity = "subtle" | "normal" | "vivid";
 
@@ -52,6 +54,10 @@ export interface Settings {
   checkUpdates: boolean;
   /** Size of the note names on the falling notes and keys, in percent. */
   noteSize: number;
+  /** Letter names (C D E) or fixed-do solfège (Do Re Mi). */
+  nameStyle: NameStyle;
+  /** How the black keys are spelt. */
+  accidentals: Accidentals;
 }
 
 export type Hands = "none" | "left" | "right" | "both";
@@ -59,6 +65,7 @@ export type Hands = "none" | "left" | "right" | "both";
 export const DEFAULTS: Settings = {
   theme: "noir", piano: "accurate-salamander", volume: 80, folders: [], effects: true, effect: "bloom", intensity: "normal",
   labels: true, fullKeyboard: true, leadIn: 2, window: 3.2, hands: "none", wait: true, checkUpdates: true, noteSize: 100,
+  nameStyle: "letters", accidentals: "mixed",
 };
 
 export function loadSettings(): Settings {

@@ -3,6 +3,9 @@ import { K } from "../ds";
 import { emptyScore, engine, type AudioInfo, type Score, type Song } from "../engine";
 import { comingKeys, Highway, soundingKeys, type Scrub } from "../Highway";
 import { fitRange, fmtTime, keyAt, layout } from "../keys";
+import { KeyNames } from "../KeyNames";
+import type { NameOptions } from "../noteNames";
+import { NoteNameOptions } from "../NoteNameOptions";
 import { LEVELS, type Hands, type Settings, type SongProgress } from "../store";
 import type { PianoState, Toast } from "../App";
 
@@ -357,6 +360,7 @@ export function Player({ active, song, startAt, initialLoop, settings, update, p
 
   const [from, to] = useMemo<[number, number]>(() => (settings.fullKeyboard ? [21, 108] : fitRange(song.lowest, song.highest)), [song, settings.fullKeyboard]);
   const keyMap = useMemo(() => layout(from, to), [from, to]);
+  const names = useMemo<NameOptions>(() => ({ style: settings.nameStyle, accidentals: settings.accidentals }), [settings.nameStyle, settings.accidentals]);
   const maxDur = useMemo(() => song.notes.reduce((m, n) => Math.max(m, n.d), 0), [song]);
   // Keys the song presses and the hints for the player's next chord, worked out every
   // frame but handed to React only when they change. In practice the player's own
@@ -449,10 +453,10 @@ export function Player({ active, song, startAt, initialLoop, settings, update, p
 
       <main className="stage" ref={stageRef}>
         <div className={"kd-highway hw" + (waiting ? " is-waiting" : "")}>
-          <Highway notes={song.notes} getNow={getNow} from={from} to={to} windowSec={windowSec} height={laneH} labels={settings.labels} labelScale={settings.noteSize / 100} scrub={scrub} />
+          <Highway notes={song.notes} getNow={getNow} from={from} to={to} windowSec={windowSec} height={laneH} labels={settings.labels} labelScale={settings.noteSize / 100} names={names} scrub={scrub} />
           <div className="keys" onPointerDown={onKeysPointer} onPointerMove={onKeysPointer} onPointerUp={onKeysPointer} onPointerCancel={onKeysPointer}>
-            <K.Keyboard low={from} high={to} pressed={pressed} hints={hints} height={keyH} effect={settings.effects ? settings.effect : "off"} intensity={settings.intensity} labels={settings.labels ? "all" : "c"} label="Piano keyboard" />
-            {settings.labels ? <BlackKeyNames map={keyMap} from={from} to={to} height={keyH} scale={settings.noteSize / 100} /> : null}
+            <K.Keyboard low={from} high={to} pressed={pressed} hints={hints} height={keyH} effect={settings.effects ? settings.effect : "off"} intensity={settings.intensity} labels={settings.labels ? "none" : "c"} label="Piano keyboard" />
+            {settings.labels ? <KeyNames map={keyMap} from={from} to={to} height={keyH} scale={settings.noteSize / 100} names={names} pressed={pressed} /> : null}
           </div>
         </div>
         {practising ? (
@@ -502,6 +506,7 @@ export function Player({ active, song, startAt, initialLoop, settings, update, p
               <K.Icon name="volume" size={18} />
               <input type="range" min={0} max={100} value={settings.volume} onChange={(e) => update({ volume: +e.target.value })} aria-label="Volume" style={{ "--v": settings.volume + "%" } as React.CSSProperties} />
             </label>
+            <NoteNameOptions settings={settings} update={update} />
             <K.IconButton icon="keys" label={settings.fullKeyboard ? "Fit keyboard to the song" : "Show all 88 keys"} active={settings.fullKeyboard} onClick={() => update({ fullKeyboard: !settings.fullKeyboard })} />
           </div>
         </div>
@@ -581,9 +586,6 @@ function Seek({ duration, position, hardest, loop, loopA, scrub }: {
   );
 }
 
-const KEY_NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
-
-/** Names on the black keys; the design system's keyboard names the white ones. */
 /** Keeps a drag going outside the element; a pointer that has already gone is fine. */
 function captureSafely(e: React.PointerEvent<HTMLElement>) {
   try {
@@ -591,15 +593,4 @@ function captureSafely(e: React.PointerEvent<HTMLElement>) {
   } catch {
     /* nothing to capture */
   }
-}
-
-function BlackKeyNames({ map, from, to, height, scale }: { map: ReturnType<typeof layout>; from: number; to: number; height: number; scale: number }) {
-  const els = [];
-  for (let m = from; m <= to; m++) {
-    const b = map[m];
-    if (!b?.black) continue;
-    // The span is as wide as the gap to the next black key; the name fits inside it.
-    els.push(<span key={m} style={{ left: b.left + b.width / 2 + "%", width: b.width * 1.7 + "%", top: height * 0.62 - 7 - 11 * scale }}><b>{KEY_NAMES[m % 12]}</b></span>);
-  }
-  return <div className="black-names" aria-hidden>{els}</div>;
 }

@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef } from "react";
 import type { SongNote } from "./engine";
 import { layout } from "./keys";
+import { DEFAULT_NAMES, noteName, type NameOptions } from "./noteNames";
 
 /** Index of the first note that could still be visible at `t` (notes sorted by start). */
 export function firstVisible(notes: SongNote[], t: number) {
@@ -12,8 +13,6 @@ export function firstVisible(notes: SongNote[], t: number) {
   }
   return lo;
 }
-
-const NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
 
 /**
  * Notes as drawn: a note that is struck again before it ends (common when two parts
@@ -52,6 +51,8 @@ interface Props {
   labels: boolean;
   /** Size of the note names: 1 is 10 px. */
   labelScale?: number;
+  /** How the notes are named. */
+  names?: NameOptions;
   scrub: Scrub;
 }
 
@@ -64,13 +65,13 @@ function readColours(el: Element): Colours {
 }
 
 /** The falling notes, drawn on a canvas at the display's frame rate. */
-export const Highway = memo(function Highway({ notes, getNow, from, to, windowSec, height, labels, labelScale = 1, scrub }: Props) {
+export const Highway = memo(function Highway({ notes, getNow, from, to, windowSec, height, labels, labelScale = 1, names = DEFAULT_NAMES, scrub }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const display = useMemo(() => tidyNotes(notes), [notes]);
   const maxDur = useMemo(() => display.reduce((m, n) => Math.max(m, n.d), 0), [display]);
   const map = useMemo(() => layout(from, to), [from, to]);
-  const live = useRef({ display, maxDur, map, from, to, windowSec, labels, labelScale, getNow });
-  live.current = { display, maxDur, map, from, to, windowSec, labels, labelScale, getNow };
+  const live = useRef({ display, maxDur, map, from, to, windowSec, labels, labelScale, names, getNow });
+  live.current = { display, maxDur, map, from, to, windowSec, labels, labelScale, names, getNow };
   const scrubRef = useRef(scrub);
   scrubRef.current = scrub;
 
@@ -81,15 +82,20 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
     const themeWatch = new MutationObserver(() => requestAnimationFrame(() => (colours = readColours(c))));
     themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "class", "style"] });
     let W = 0, H = 0, dpr = 1;
+    /** Sizes the canvas to its box; false when nothing changed (resizing clears it). */
     const fit = () => {
-      dpr = window.devicePixelRatio || 1;
-      W = c.clientWidth;
-      H = c.clientHeight;
+      const d = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight;
+      if (w === W && h === H && d === dpr && c.width) return false;
+      dpr = d;
+      W = w;
+      H = h;
       c.width = Math.round(W * dpr);
       c.height = Math.round(H * dpr);
+      return true;
     };
     fit();
-    const ro = new ResizeObserver(fit);
+    // Repaint straight away, so a resize never shows a blank frame.
+    const ro = new ResizeObserver(() => fit() && paint());
     ro.observe(c);
     // Text widths at the current label size, measured once each.
     const widths = new Map<string, number>();
@@ -103,6 +109,9 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
     let raf = 0;
     const draw = () => {
       raf = requestAnimationFrame(draw);
+      paint();
+    };
+    const paint = () => {
       const L = live.current;
       const now = L.getNow();
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -160,12 +169,21 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
           g.fillRect(x + 1, bottom - 2, w - 2, 2);
         }
         if (L.labels && h >= fs + 5) {
-          const full = NAMES[n.k % 12] + (Math.floor(n.k / 12) - 1);
-          const short = NAMES[n.k % 12];
+          const full = noteName(n.k, L.names, true);
+          const short = noteName(n.k, L.names);
           const text = textW(full) <= w - 2 ? full : textW(short) <= w - 1 ? short : null;
-          if (text) {
-            g.fillStyle = right ? colours.onRight : colours.onLeft;
-            g.fillText(text, x + w / 2, bottom - 3 - fs * 0.25);
+          g.fillStyle = right ? colours.onRight : colours.onLeft;
+          if (text) g.fillText(text, x + w / 2, bottom - 3 - fs * 0.25);
+          else {
+            // Too wide for the note (a long name like "Sol" on a narrow key): set it a little
+            // smaller rather than leave the note blank, but never too small to read.
+            const small = Math.floor(fs * ((w - 1) / textW(short)) * 10) / 10;
+            if (small >= Math.max(7, fs * 0.6)) {
+              const font = g.font;
+              g.font = `700 ${small}px 'JetBrains Mono', ui-monospace, monospace`;
+              g.fillText(short, x + w / 2, bottom - 3 - small * 0.25);
+              g.font = font;
+            }
           }
         }
       }
