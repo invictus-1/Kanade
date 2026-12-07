@@ -12,6 +12,10 @@
 </p>
 
 <p align="center">
+  <b>Want the whole suite?</b> <a href="https://github.com/invictus-1/Seikatsu/releases/latest">Get Seikatsu</a>: one installer for every app, and it keeps them up to date.
+</p>
+
+<p align="center">
   <img src="docs/screenshots/player.png" alt="Kanade playing a MIDI file: coloured notes fall onto an 88-key piano, each labelled with its note name" width="100%">
 </p>
 
@@ -40,6 +44,7 @@ Plug in a USB MIDI keyboard (it connects by itself, even mid-song) or use your c
 - **Hardest passage**: Kanade finds the most demanding few seconds of a song. Jump there with `Shift H`, or loop it straight from the library.
 - **Slow it down** in 5% steps with `[` and `]`, and build back up to full speed.
 - **Drag or scroll the falling notes** to move through the song, like scrubbing a video.
+- **The screen stays on** while a song plays, also when you only touch the MIDI keyboard.
 - **Progress for every song**: best accuracy, fastest clean tempo, times finished, and a gold check once you've mastered it at full speed with both hands.
 
 ## A library that knows your music
@@ -81,7 +86,7 @@ Point Kanade at your MIDI folders once. It keeps them up to date as files arrive
 1. Download **Kanade Setup** from the [latest release](https://github.com/invictus-1/kanade/releases/latest):
    - `Kanade.Setup.<version>.exe`: small. It downloads the pianos (about 1.5 GB) during the install.
    - `Kanade.Setup.<version>.Offline.exe`: everything in one file, for slow or no internet.
-2. Run it. Setup finds your MIDI folders, asks about shortcuts and file types, and installs for your account only (no administrator prompt).
+2. Run it. Setup finds your MIDI folders, asks about shortcuts and file types, and installs for your account only (no administrator prompt). If your PC lacks Microsoft WebView2 (some Windows 10 PCs do), Setup offers to get it from Microsoft first. That needs internet, also with the offline file.
 
 Windows may warn that the installer is unrecognised, because it isn't code-signed yet. Choose **More info**, then **Run anyway**. Kanade appears in **Apps & features** with its own uninstaller.
 
@@ -124,6 +129,12 @@ Not yet. Kanade is Windows-only (Windows 10 and 11, 64-bit) for now.
 
 **Is this made by or affiliated with Synthesia?**
 No. Kanade is an independent project. Synthesia is a trademark of its owner, and it's mentioned here only to describe what kind of app Kanade is.
+
+## Part of the 生活 Suite
+
+<a href="https://github.com/invictus-1/Seikatsu/releases/latest"><img src="https://raw.githubusercontent.com/invictus-1/Seikatsu/main/docs/banner.svg" width="100%" alt="Seikatsu: one home for the whole suite"></a>
+
+Kanade is one of the apps in the 生活 Suite. [**Seikatsu**](https://github.com/invictus-1/Seikatsu/releases/latest) is the hub: pick the apps you want, install them together, and update them all from one window. [See the whole suite](https://github.com/invictus-1/Seikatsu).
 
 ## Build from source
 
