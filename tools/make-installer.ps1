@@ -1,6 +1,7 @@
 # Builds Kanade's installers into dist-installer/:
 #   Kanade Setup <version>.exe          the web installer: the app, downloads the pianos from GitHub
 #   Kanade Setup <version> Offline.exe  everything in one file, no internet needed
+#   v<version>/                          both under their GitHub names, the web one signed with the suite key
 #   pianos/<name>.pack (+ .json)         the piano packs, published once on the "$PianoTag" release
 #
 #   pwsh tools/make-installer.ps1             # build everything, then pack
@@ -63,7 +64,10 @@ $app = @(
     "sfizz.dll=$rel\sfizz.dll",
     "songs/Prelude in C (BWV 846).mid=$root\songs\Prelude in C (BWV 846).mid",
     "licences/sfizz.txt=$root\third_party\sfizz\LICENSE",
-    "licences/README.txt=$root\tools\installer-credits.txt"
+    "licences/README.txt=$root\tools\installer-credits.txt",
+    "licences/Kanade.txt=$root\LICENSE",
+    "licences/Kanade additional terms.md=$root\ADDITIONAL-TERMS.md",
+    "licences/libraries.txt=$root\licenses\libraries.txt"
 )
 $remote = $pianoSets | ForEach-Object { "--remote"; Join-Path $packs "$($_.name).pack.json" }
 $web = Join-Path $out "Kanade Setup $version.exe"
@@ -81,5 +85,18 @@ foreach ($f in @($web, "$rel\kanade-setup.exe", "$rel\kanade.exe", "$rel\sfizz.d
     $hits = [regex]::Matches([IO.File]::ReadAllText($f, [Text.Encoding]::Latin1), [regex]::Escape($env:USERPROFILE), "IgnoreCase").Count
     if ($hits) { throw "$f still contains $hits paths under $env:USERPROFILE" }
 }
+
+# What goes on GitHub, under the names GitHub would give it. The signature names its file, so it has to be
+# made from the copy with that name. Kanade and the Seikatsu hub only run a setup with this signature.
+$rls = Join-Path $out "v$version"
+New-Item -ItemType Directory -Force $rls | Out-Null
+$signed = Join-Path $rls "Kanade.Setup.$version.exe"
+Copy-Item $web $signed -Force
+$big = Join-Path $rls "Kanade.Setup.$version.Offline.exe"
+if (Test-Path $big) { Remove-Item $big }
+New-Item -ItemType HardLink -Path $big -Target $offline | Out-Null
+node "$root/node_modules/@tauri-apps/cli/tauri.js" signer sign -f "$env:USERPROFILE\.seikatsu-release\update.key" -p '' $signed | Out-Null
+if ($LASTEXITCODE -or -not (Test-Path "$signed.sig")) { throw "signing failed" }
+
 Get-ChildItem $out -Recurse -File | Where-Object { $_.Extension -in ".exe", ".pack" } |
     Select-Object @{ n = "File"; e = { $_.FullName.Substring($out.Length + 1) } }, @{ n = "MB"; e = { [math]::Round($_.Length / 1MB, 1) } }

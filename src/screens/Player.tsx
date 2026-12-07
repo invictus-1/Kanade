@@ -277,6 +277,28 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
     })().catch(() => {});
   }, [song, leadIn, practising, loop, getNow]);
 
+  // Playing along on a MIDI keyboard isn't input to Windows: without this the screen would go
+  // dark in the middle of a song.
+  useEffect(() => {
+    if (!active || !playing || !navigator.wakeLock) return;
+    let lock: WakeLockSentinel | null = null, gone = false;
+    const hold = () => {
+      if (gone || document.visibilityState !== "visible") return;
+      navigator.wakeLock.request("screen").then((l) => {
+        if (gone) void l.release();
+        else lock = l;
+      }).catch(() => {});
+    };
+    hold();
+    // Windows takes it back when Kanade is minimised.
+    document.addEventListener("visibilitychange", hold);
+    return () => {
+      gone = true;
+      document.removeEventListener("visibilitychange", hold);
+      lock?.release().catch(() => {});
+    };
+  }, [active, playing]);
+
   const clampPos = useCallback((t: number) => Math.max(-leadIn, Math.min(song.duration, t)), [leadIn, song]);
   const seekTo = useCallback((t: number) => {
     const pos = clampPos(t);

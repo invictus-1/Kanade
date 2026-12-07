@@ -309,7 +309,7 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .upd-bar span { display: block; height: 100%; background: var(--gold); border-radius: inherit; transition: width 120ms linear; }
 
 /* ---------- player ---------- */
-.player { display: grid; grid-template-rows: auto 1fr auto; gap: var(--space-3); padding: var(--space-3) var(--space-4) var(--space-4); box-sizing: border-box; min-height: 0; }
+.player { display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding: var(--space-3) var(--space-4) var(--space-4); box-sizing: border-box; min-height: 0; }
 .topbar { position: relative; z-index: 5; display: grid; grid-template-columns: 1fr minmax(0, 2fr) 1fr; align-items: center; gap: var(--space-5); min-height: 52px; }
 .topbar-left { display: flex; align-items: center; }
 .topbar-song { min-width: 0; text-align: center; animation: kd-rise-in var(--dur-glide) 80ms var(--ease-glide) both; }
@@ -358,7 +358,7 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .transport .kd-seek-track { transition: height var(--dur-quick) var(--ease-quick), margin var(--dur-quick) var(--ease-quick); }
 .transport .kd-seek:hover .kd-seek-track { margin: -1px 0; }
 .seek-hard { position: absolute; top: -3px; bottom: -3px; border-radius: 2px; background: color-mix(in srgb, var(--gold) 35%, transparent); pointer-events: none; }
-.time { font-size: 13px; }
+.time { font-size: 13px; white-space: nowrap; }
 .tempo { display: inline-flex; align-items: center; gap: 2px; }
 .tempo-step { width: 28px; height: 28px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink-muted); font: 600 16px/1 var(--font-sans); cursor: pointer; }
 .tempo-step:hover { background: var(--surface-sunken); color: var(--ink); }
@@ -367,7 +367,9 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .volume input::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border-radius: 50%; background: var(--key-white); border: 2px solid var(--gold); box-sizing: border-box; transition: transform var(--dur-quick) var(--ease-spring); }
 .volume input:hover::-webkit-slider-thumb { transform: scale(1.15); }
 .statusline { display: flex; gap: var(--space-4); font-size: 11px; line-height: 14px; padding-top: 2px; white-space: nowrap; overflow: hidden; }
-.statusline .credit { margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
+.statusline > span { flex: none; }
+.statusline > span:first-child { max-width: 300px; overflow: hidden; text-overflow: ellipsis; }
+.statusline .credit { flex: 0 1 auto; margin-left: auto; overflow: hidden; text-overflow: ellipsis; }
 .statusline .warn { color: var(--warn); }
 
 /* ---------- practice ---------- */
@@ -420,6 +422,7 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
   .lib-body { grid-template-columns: var(--side-w, 210px) minmax(0, 1fr) 300px; }
   .song-row { grid-template-columns: 36px minmax(0, 1fr) 110px 20px 46px 30px; }
   .row-level .lvl { display: none; }
+  .volume input { width: 56px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

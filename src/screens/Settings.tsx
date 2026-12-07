@@ -490,6 +490,7 @@ function AboutSection({ piano }: { piano: PianoState }) {
           <li><b>Tauri, React, cpal, midly</b><span className="kd-muted">MIT / Apache 2.0</span></li>
         </ul>
       </Group>
+      <Group title="Licence" intro="© 2026 invictus-1. Kanade is free software under the GPLv3 with additional terms, and comes without any warranty. The full texts are in the licences folder where Kanade is installed. If you paid someone for Kanade, the money didn't go to the people who made it.">{null}</Group>
       <Group title="Difficulty levels" intro="Worked out from the notes: speed per hand, chord stretch, leaps, chord thickness, hand independence, accidentals and length. Files without separate hand parts are split at middle C, so treat those ratings as rough.">
         <dl className="shortcuts">
           {["Beginner", "Easy", "Intermediate", "Advanced", "Virtuoso"].map((l, i) => (

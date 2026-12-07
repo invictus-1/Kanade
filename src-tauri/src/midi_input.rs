@@ -7,6 +7,7 @@
 use kanade_engine::{Command, Engine};
 use midir::{Ignore, MidiInput, MidiInputConnection};
 use serde::Serialize;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -26,6 +27,29 @@ struct NoteEvent {
     key: u8,
     /// 0 for note-off.
     velocity: u8,
+}
+
+/// What the keyboard holds down: keys, and pedals 64, 66 and 67. Let go when it is unplugged,
+/// or those notes would ring on with nothing left to end them.
+static KEYS: [AtomicU8; 128] = [const { AtomicU8::new(0) }; 128];
+static PEDALS: [(u8, AtomicU8); 3] = [(64, AtomicU8::new(0)), (66, AtomicU8::new(0)), (67, AtomicU8::new(0))];
+
+fn let_go(engine: Option<&Engine>, app: &AppHandle) {
+    for (key, held) in (0u8..).zip(&KEYS) {
+        if held.swap(0, Ordering::Relaxed) > 0 {
+            if let Some(e) = engine {
+                let _ = e.send(Command::NoteOff(key));
+            }
+            let _ = app.emit("midi-note", NoteEvent { key, velocity: 0 });
+        }
+    }
+    for (cc, down) in &PEDALS {
+        if down.swap(0, Ordering::Relaxed) > 0 {
+            if let Some(e) = engine {
+                let _ = e.send(Command::Control(*cc, 0));
+            }
+        }
+    }
 }
 
 struct Inner {
@@ -71,6 +95,7 @@ impl MidiIn {
                     i.connection = Some((name, conn));
                 } else {
                     conn.close();
+                    let_go(engine.map(|e| &**e), app);
                 }
             }
         }
@@ -91,6 +116,7 @@ impl MidiIn {
             if !names.contains(name) {
                 if let Some((_, conn)) = i.connection.take() {
                     conn.close();
+                    let_go(engine.map(|e| &**e), app);
                 }
             }
         }
@@ -133,6 +159,12 @@ fn handle(msg: &[u8], engine: Option<&Engine>, app: &AppHandle) {
         _ => None,
     };
     let Some(cmd) = cmd else { return };
+    match cmd {
+        Command::NoteOn(k, v) => KEYS[k as usize].store(v, Ordering::Relaxed),
+        Command::NoteOff(k) => KEYS[k as usize].store(0, Ordering::Relaxed),
+        Command::Control(cc, v) => PEDALS.iter().filter(|p| p.0 == cc).for_each(|p| p.1.store(v, Ordering::Relaxed)),
+        _ => {}
+    }
     let note = match cmd {
         Command::NoteOn(k, v) => Some(NoteEvent { key: k, velocity: v }),
         Command::NoteOff(k) => Some(NoteEvent { key: k, velocity: 0 }),

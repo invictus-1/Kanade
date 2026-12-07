@@ -10,6 +10,7 @@
 mod download;
 mod payload;
 mod system;
+mod webview2;
 
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -317,6 +318,21 @@ fn emit(app: &AppHandle, phase: &'static str, done: u64, total: u64, file: &str)
     let _ = app.emit("progress", Progress { phase, done, total, file: file.into() });
 }
 
+/// The piano in `dir`, if it is the one `remote` would download.
+fn kept_pack(dir: &Path, old: &Manifest, remote: &payload::Remote) -> Option<PackRecord> {
+    if let Some(p) = old.packs.iter().find(|p| p.sha256 == remote.sha256) {
+        return p.files.iter().all(|f| payload::inside(dir, f).is_some_and(|p| p.is_file())).then(|| p.clone());
+    }
+    // The offline setup notes its files but no packs: it is the same piano if the sizes add up to the byte.
+    if !old.packs.is_empty() {
+        return None;
+    }
+    let folder = format!("instruments/{}/", remote.name);
+    let files: Vec<String> = old.files.iter().filter(|f| f.starts_with(&folder)).cloned().collect();
+    let size = files.iter().try_fold(0u64, |sum, f| Some(sum + fs::metadata(payload::inside(dir, f)?).ok()?.len()))?;
+    (size > 0 && size == remote.installed).then(|| PackRecord { sha256: remote.sha256.clone(), files })
+}
+
 /// Fails if Kanade is running from `dir`: Windows locks a running exe against writing.
 fn check_not_running(dir: &Path) -> Result<(), String> {
     let exe = dir.join(APP_EXE);
@@ -336,7 +352,10 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
     let local = payload.total();
     // Progress counts bytes copied plus bytes downloaded.
     let total = local + payload.download();
-    let needed = payload.installed();
+    let old = read_manifest(&dir);
+    // An update keeps the pianos that haven't changed, so they need no room either.
+    let kept: Vec<Option<PackRecord>> = payload.remote.iter().map(|r| old.as_ref().and_then(|o| kept_pack(&dir, o, r))).collect();
+    let needed = payload.installed() - payload.remote.iter().zip(&kept).filter(|(_, k)| k.is_some()).map(|(r, _)| r.installed).sum::<u64>();
     if let Some(free) = system::free_space(&dir) {
         if free < needed + (64 << 20) {
             return Err(format!("There isn't enough space: Kanade needs {:.1} GB and the drive has {:.1} GB free.", needed as f64 / 1e9, free as f64 / 1e9));
@@ -350,7 +369,6 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
         }
         std::thread::sleep(Duration::from_millis(250));
     }
-    let old = read_manifest(&dir);
     // Every name must stay inside the install folder; a damaged payload is refused before anything is written.
     let targets: Vec<PathBuf> = payload
         .items
@@ -411,13 +429,9 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
 
     // 2. Pianos to download; an update keeps packs that haven't changed.
     let mut packs: Vec<PackRecord> = Vec::new();
-    for remote in &payload.remote {
-        let kept = old
-            .as_ref()
-            .and_then(|o| o.packs.iter().find(|p| p.sha256 == remote.sha256))
-            .filter(|p| p.files.iter().all(|f| payload::inside(&dir, f).is_some_and(|p| p.is_file())));
+    for (remote, kept) in payload.remote.iter().zip(kept) {
         if let Some(rec) = kept {
-            packs.push(rec.clone());
+            packs.push(rec);
             done += remote.size;
             emit(app, "download", done, total, "");
             continue;
@@ -663,6 +677,9 @@ fn main() {
         SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
     let uninstalling = std::env::args().any(|a| a.eq_ignore_ascii_case("--uninstall"));
+    if !webview2::ensure("Kanade Setup", false) {
+        std::process::exit(1);
+    }
     let setup = Setup {
         mode: if uninstalling { Mode::Uninstall } else { Mode::Install },
         payload: if uninstalling { None } else { Payload::load() },
@@ -709,4 +726,30 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_update_keeps_the_pianos_of_an_offline_install() {
+        let dir = std::env::temp_dir().join(format!("kanade-kept-{}", std::process::id()));
+        fs::create_dir_all(dir.join("instruments/one/a")).unwrap();
+        fs::write(dir.join("instruments/one/a/1.flac"), [0; 7]).unwrap();
+        fs::write(dir.join("instruments/one/x.sfz"), [0; 5]).unwrap();
+        let files = ["kanade.exe", "instruments/one/a/1.flac", "instruments/one/x.sfz"].map(String::from).to_vec();
+        let mut old = Manifest { version: "0.2.1".into(), files, desktop: None, start_menu: None, packs: vec![] };
+        let remote = |name: &str, installed| payload::Remote { name: name.into(), title: String::new(), url: String::new(), size: installed, installed, sha256: "s".into() };
+        assert_eq!(kept_pack(&dir, &old, &remote("one", 12)).unwrap().files.len(), 2);
+        assert!(kept_pack(&dir, &old, &remote("one", 13)).is_none(), "another version of it");
+        assert!(kept_pack(&dir, &old, &remote("two", 0)).is_none(), "not there");
+        old.packs = vec![PackRecord { sha256: "older".into(), files: vec!["instruments/one/x.sfz".into()] }];
+        assert!(kept_pack(&dir, &old, &remote("one", 12)).is_none(), "noted as an older pack");
+        old.packs[0].sha256 = "s".into();
+        assert!(kept_pack(&dir, &old, &remote("one", 99)).is_some());
+        fs::remove_file(dir.join("instruments/one/x.sfz")).unwrap();
+        assert!(kept_pack(&dir, &old, &remote("one", 99)).is_none(), "a file is gone");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

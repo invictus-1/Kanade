@@ -15,6 +15,7 @@ mod watch;
 use kanade_engine::{midi, Command, Engine, Hand, Practice, Song};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use tauri::{Emitter, Manager, State};
@@ -51,6 +52,8 @@ struct AppState {
     instruments_dir: Option<PathBuf>,
     songs_dir: Option<PathBuf>,
     current_instrument: Mutex<Option<String>>,
+    /// Counts the pianos asked for: only the last one counts when two load at once.
+    piano_wish: Arc<AtomicU64>,
     library: Arc<Mutex<library::Cache>>,
     midi_in: Mutex<Option<midi_input::MidiIn>>,
     watch: watch::FolderWatch,
@@ -119,18 +122,22 @@ struct LoadDto {
 }
 
 #[tauri::command]
-async fn load_instrument(state: State<'_, AppState>, id: String) -> Result<LoadDto, String> {
+async fn load_instrument(state: State<'_, AppState>, id: String) -> Result<Option<LoadDto>, String> {
     let def = INSTRUMENTS.iter().find(|d| d.id == id).ok_or("Unknown piano")?;
     let dir = state.instruments_dir.clone().ok_or("The instruments folder was not found")?;
     let engine = state.engine()?.clone();
     let path = dir.join(def.sfz);
     let started = Instant::now();
-    let report = tauri::async_runtime::spawn_blocking(move || engine.load_instrument(&path))
+    let wish = state.piano_wish.fetch_add(1, Ordering::SeqCst) + 1;
+    let latest = state.piano_wish.clone();
+    let report = tauri::async_runtime::spawn_blocking(move || engine.load_instrument(&path, || latest.load(Ordering::SeqCst) == wish))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())?;
+    // Another piano was picked while this one loaded.
+    let Some(report) = report else { return Ok(None) };
     *state.current_instrument.lock().unwrap() = Some(id.clone());
-    Ok(LoadDto { id, regions: report.regions, seconds: started.elapsed().as_secs_f64() })
+    Ok(Some(LoadDto { id, regions: report.regions, seconds: started.elapsed().as_secs_f64() }))
 }
 
 #[derive(Serialize)]
@@ -444,17 +451,34 @@ struct Startup {
     first_run: Option<serde_json::Value>,
     /// A MIDI file Kanade was opened with, from Explorer's "Open with".
     open: Option<String>,
+    /// Started with `--settings` (the Seikatsu hub does that).
+    settings: bool,
+}
+
+/// This copy's arguments. `args()` would panic on a file name that isn't valid text.
+fn arguments() -> impl Iterator<Item = String> {
+    std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned())
+}
+
+fn wants_settings(mut args: impl Iterator<Item = String>) -> bool {
+    args.any(|a| a.eq_ignore_ascii_case("--settings"))
 }
 
 #[tauri::command]
-fn startup(app: tauri::AppHandle) -> Startup {
+fn startup(app: tauri::AppHandle, state: State<AppState>) -> Startup {
+    // Asked again: the page was reloaded (its way out of a crash). The song it was playing would
+    // carry on with nothing on screen to stop it.
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    if ASKED.swap(true, Ordering::SeqCst) {
+        let _ = state.send(Command::Pause);
+        return Startup { first_run: None, open: None, settings: false };
+    }
     let first_run = app.path().app_local_data_dir().ok().map(|d| d.join("first-run.json")).and_then(|f| {
         let bytes = std::fs::read(&f).ok()?;
         let _ = std::fs::remove_file(&f);
         serde_json::from_slice(&bytes).ok()
     });
-    let open = midi_arg(std::env::args().skip(1), None);
-    Startup { first_run, open }
+    Startup { first_run, open: midi_arg(arguments(), None), settings: wants_settings(arguments()) }
 }
 
 /// The first argument that is an existing MIDI file; relative ones are taken from `cwd`
@@ -480,6 +504,9 @@ fn second_instance(app: &tauri::AppHandle, args: Vec<String>, cwd: String) {
         let _ = main.show();
         let _ = main.set_focus();
     }
+    if wants_settings(args.iter().skip(1).cloned()) {
+        let _ = app.emit("open-settings", ());
+    }
     if let Some(path) = midi_arg(args.into_iter().skip(1), Some(Path::new(&cwd))) {
         let drop = serde_json::json!({ "paths": [path], "position": { "x": 0, "y": 0 } });
         let _ = app.emit_to(tauri::EventTarget::labeled("main"), "tauri://drag-drop", drop);
@@ -488,8 +515,9 @@ fn second_instance(app: &tauri::AppHandle, args: Vec<String>, cwd: String) {
 
 #[tauri::command]
 fn audio_info(state: State<AppState>) -> AudioInfo {
-    match state.engine.as_ref() {
-        Some(e) => AudioInfo { available: true, device: e.device_name().into(), sample_rate: e.sample_rate(), error: None },
+    match state.engine.as_ref().map(|e| (e.device(), e.sample_rate())) {
+        Some((Ok(device), sample_rate)) => AudioInfo { available: true, device, sample_rate, error: None },
+        Some((Err(error), _)) => AudioInfo { available: false, device: String::new(), sample_rate: 0, error: Some(error) },
         None => AudioInfo { available: false, device: String::new(), sample_rate: 0, error: state.engine_error.clone() },
     }
 }
@@ -518,6 +546,7 @@ pub fn run() {
                 instruments_dir: find_dir("instruments", "KANADE_INSTRUMENTS"),
                 songs_dir: find_dir("songs", "KANADE_SONGS"),
                 current_instrument: Mutex::new(None),
+                piano_wish: Arc::default(),
                 library: Arc::new(Mutex::new(library::Cache::new(file))),
                 midi_in: Mutex::new(None),
                 watch: watch::FolderWatch::default(),

@@ -1,5 +1,6 @@
 //! Updates from GitHub. Checks the latest release and, on request, downloads its web
-//! installer, checks it against the SHA-256 GitHub publishes for it, and runs it with
+//! installer, checks it against the SHA-256 GitHub publishes for it and against the 生活 Suite's
+//! own signature (`<file>.sig`, so a file swapped on GitHub is refused too), and runs it with
 //! `--update`: Setup then waits for Kanade to close, installs over it (keeping the pianos,
 //! settings and progress) and opens Kanade again.
 
@@ -14,6 +15,27 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 const REPO: &str = "invictus-1/Kanade";
+/// The public half of the 生活 Suite's signing key.
+const UPDATE_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhEQjg3RkQwODg3RjVBRUYKUldUdlduK0kwSCs0alUwQUs4a1FsbHlJcU1VUVJYZy9RTDJqd3hoNExDZEg3SkRJeEVSb1JYeUwK";
+/// Far more than the web installer needs.
+const MAX_SETUP: u64 = 300 << 20;
+
+/// Checks `data` against a signature from `tauri signer sign`. Returns the file name that was signed with it.
+fn signed_name(data: &[u8], sig_file: &str) -> Option<String> {
+    use base64::Engine;
+    let text = |s: &str| base64::engine::general_purpose::STANDARD.decode(s.trim()).ok().and_then(|b| String::from_utf8(b).ok());
+    let key = minisign_verify::PublicKey::decode(&text(UPDATE_KEY)?).ok()?;
+    let sig = minisign_verify::Signature::decode(&text(sig_file)?).ok()?;
+    key.verify(data, &sig, false).ok()?;
+    sig.trusted_comment().split('\t').find_map(|p| p.strip_prefix("file:")).map(str::to_string)
+}
+
+/// Whether a signed name is Kanade's web setup and newer than this copy. The key signs other
+/// apps and older versions too, so a real signature alone isn't enough.
+fn is_newer_setup(name: &str) -> bool {
+    let v = name.strip_prefix("Kanade.Setup.").and_then(|v| v.strip_suffix(".exe")).filter(|v| v.bytes().all(|b| b.is_ascii_digit() || b == b'.'));
+    v.and_then(version).is_some_and(|v| Some(v) > version(env!("CARGO_PKG_VERSION")))
+}
 
 /// True when `url` starts with `prefix`, ignoring case: GitHub owner and repository names are
 /// case-insensitive, and its download links follow the repository's current spelling.
@@ -116,6 +138,18 @@ pub async fn check_update() -> Result<UpdateInfo, String> {
     tauri::async_runtime::spawn_blocking(|| latest().map(|(info, _)| info)).await.map_err(|e| e.to_string())?
 }
 
+/// The setup's signature, from beside it on the release page.
+fn signature(asset: &Asset) -> Result<String, String> {
+    let mut sig = String::new();
+    agent()
+        .get(&format!("{}.sig", asset.url))
+        .call()
+        .ok()
+        .and_then(|r| r.into_reader().take(64 << 10).read_to_string(&mut sig).ok())
+        .map(|_| sig)
+        .ok_or_else(|| "The update's signature couldn't be read, so it wasn't run. Try again, or download it from the release page.".to_string())
+}
+
 fn download(asset: &Asset, to: &PathBuf, mut progress: impl FnMut(u64, u64)) -> Result<(), String> {
     let resp = agent().get(&asset.url).call().map_err(|e| match e {
         ureq::Error::Status(code, _) => format!("GitHub answered with an error ({code}) while downloading the update."),
@@ -136,6 +170,9 @@ fn download(asset: &Asset, to: &PathBuf, mut progress: impl FnMut(u64, u64)) -> 
         hash.update(&buf[..n]);
         out.write_all(&buf[..n]).map_err(|e| format!("Couldn't save the update: {e}"))?;
         done += n as u64;
+        if done > asset.size {
+            break; // more than GitHub said: the check below refuses it
+        }
         if told.elapsed() > Duration::from_millis(80) {
             told = Instant::now();
             progress(done, total);
@@ -157,7 +194,7 @@ fn download(asset: &Asset, to: &PathBuf, mut progress: impl FnMut(u64, u64)) -> 
 /// Whether GitHub gave a size and a well-formed SHA-256 for the installer: without both
 /// the download can't be checked, so it is never run.
 fn verifiable(asset: &Asset) -> bool {
-    asset.size > 0 && asset.sha256.as_ref().is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+    asset.size > 0 && asset.size <= MAX_SETUP && asset.sha256.as_ref().is_some_and(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Set while an update downloads, so a second click can't start another one alongside.
@@ -200,6 +237,11 @@ async fn download_and_run(app: AppHandle) -> Result<(), String> {
         download(&asset, &exe, |done, total| {
             let _ = handle.emit("update-progress", Progress { done, total });
         })?;
+        let data = fs::read(&exe).map_err(|e| format!("Couldn't read the update: {e}"))?;
+        if !signed_name(&data, &signature(&asset)?).is_some_and(|name| is_newer_setup(&name)) {
+            let _ = fs::remove_file(&exe);
+            return Err("The update's signature doesn't match, so it wasn't run.".to_string());
+        }
         std::process::Command::new(&exe).arg("--update").current_dir(&dir).spawn().map_err(|e| format!("Couldn't start the installer: {e}"))?;
         Ok(())
     })
@@ -235,6 +277,25 @@ mod tests {
         assert_eq!(version("0.2.0-beta.1"), Some((0, 2, 0)));
         assert_eq!(version("pianos-1"), None);
         assert!(version("v0.1.10") > version("0.1.9"));
+    }
+
+    #[test]
+    fn only_a_newer_web_setup_counts() {
+        assert!(is_newer_setup("Kanade.Setup.99.0.0.exe"));
+        for no in ["Kanade.Setup.0.2.1.exe", concat!("Kanade.Setup.", env!("CARGO_PKG_VERSION"), ".exe"), "Kanade.Setup.99.0.0.Offline.exe", "Ongaku-Setup-99.0.0.exe", "Kanade.Setup.exe", ""] {
+            assert!(!is_newer_setup(no), "{no}");
+        }
+        assert_eq!(signed_name(b"MZ", "not a signature"), None);
+    }
+
+    /// The setup that is about to be published: KANADE_TEST_SETUP=<Kanade.Setup.x.y.z.exe> cargo test -p kanade signed
+    #[test]
+    fn the_signed_setup_checks_out() {
+        let Ok(f) = std::env::var("KANADE_TEST_SETUP") else { return };
+        let (mut data, sig) = (fs::read(&f).unwrap(), fs::read_to_string(format!("{f}.sig")).unwrap());
+        assert_eq!(signed_name(&data, &sig).as_deref(), std::path::Path::new(&f).file_name().and_then(|n| n.to_str()));
+        data[5000] ^= 1;
+        assert_eq!(signed_name(&data, &sig), None);
     }
 
     #[test]

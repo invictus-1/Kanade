@@ -29,6 +29,15 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
   }
 }
 
+// Windows' web menu and the browser's own shortcuts (reload, print, find) have no place in the app.
+window.addEventListener("contextmenu", (e) => {
+  if (!(e.target instanceof HTMLInputElement) && !import.meta.env.DEV) e.preventDefault();
+});
+window.addEventListener("keydown", (e) => {
+  const browser = e.key === "F5" || e.key === "F3" || e.key === "F7" || (e.ctrlKey && !e.altKey && ["r", "p", "f", "g", "j", "s", "u"].includes(e.key.toLowerCase()));
+  if (browser && !import.meta.env.DEV) e.preventDefault();
+});
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ErrorBoundary>

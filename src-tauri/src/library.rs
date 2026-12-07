@@ -196,10 +196,17 @@ fn stamp(p: &Path) -> (u64, u64) {
         .unwrap_or((0, 0))
 }
 
-fn read_song(path: &Path, root: &Path) -> Result<SongInfo, String> {
-    let song = midi::load(path).map_err(|e| e.to_string())?;
+/// Why a file couldn't be read. `lasting`: it's the file itself, so it needn't be tried again
+/// until it changes. A file another program is still writing, or a drive that let go, isn't.
+struct Unread {
+    error: String,
+    lasting: bool,
+}
+
+fn read_song(path: &Path, root: &Path) -> Result<SongInfo, Unread> {
+    let song = midi::load(path).map_err(|e| Unread { error: e.to_string(), lasting: !e.is::<std::io::Error>() })?;
     if song.notes.is_empty() {
-        return Err("no notes".into());
+        return Err(Unread { error: "no notes".into(), lasting: true });
     }
     let (size, modified) = stamp(path);
     let hands_from_file = song.notes.iter().any(|n| (n.hand == Hand::Left && n.key >= 60) || (n.hand == Hand::Right && n.key < 60));
@@ -233,8 +240,8 @@ type Todo = (PathBuf, PathBuf, String, u64, u64);
 
 /// Reads one file; a panic in the MIDI reader is caught here and counts as a failed file,
 /// so one bad file can't lose the rest of its thread's share.
-fn read_song_safely(path: &Path, root: &Path) -> Result<SongInfo, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_song(path, root))).unwrap_or_else(|_| Err("the file couldn't be read".into()))
+fn read_song_safely(path: &Path, root: &Path) -> Result<SongInfo, Unread> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_song(path, root))).unwrap_or_else(|_| Err(Unread { error: "the file couldn't be read".into(), lasting: true }))
 }
 
 pub fn scan(folders: &[String], cache: &mut Cache, force: bool) -> Library {
@@ -290,7 +297,7 @@ pub fn scan(folders: &[String], cache: &mut Cache, force: bool) -> Library {
     // Read new and changed files on every core.
     let threads = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(16);
     let chunk = todo.len().div_ceil(threads).max(1);
-    let results: Vec<(usize, Result<SongInfo, String>)> = std::thread::scope(|s| {
+    let results: Vec<(usize, Result<SongInfo, Unread>)> = std::thread::scope(|s| {
         let handles: Vec<_> = todo
             .chunks(chunk)
             .enumerate()
@@ -307,9 +314,13 @@ pub fn scan(folders: &[String], cache: &mut Cache, force: bool) -> Library {
                 songs.push(info);
             }
             Err(e) => {
-                failed.push(format!("{}: {}", file.display(), e));
+                failed.push(format!("{}: {}", file.display(), e.error));
                 cache.songs.remove(key);
-                cache.failed.insert(key.clone(), Failure { path: file.display().to_string(), size: *size, modified: *modified, error: e });
+                if e.lasting {
+                    cache.failed.insert(key.clone(), Failure { path: file.display().to_string(), size: *size, modified: *modified, error: e.error });
+                } else {
+                    cache.failed.remove(key);
+                }
             }
         }
     }
@@ -381,6 +392,25 @@ mod tests {
         assert_eq!(second.from_cache, second.songs.len());
         assert_eq!(first.songs.len(), second.songs.len());
         let _ = std::fs::remove_file(&file);
+    }
+
+    /// A song another program holds open is missing for now, not for good.
+    #[test]
+    #[cfg(windows)]
+    fn busy_files_are_tried_again() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("kanade-library-busy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let song = dir.join("busy.mid");
+        std::fs::write(&song, b"MThd\0\0\0\x06\0\0\0\x01\x01\xE0MTrk\0\0\0\x0D\0\x90\x3C\x50\x83\x60\x80\x3C\0\0\xFF\x2F\0").unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&song).unwrap();
+        let mut cache = Cache::new(None);
+        let folder = dir.display().to_string();
+        assert_eq!(scan(&[folder.clone()], &mut cache, false).songs.len(), 0);
+        drop(held);
+        let later = scan(&[folder], &mut cache, false);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((later.songs.len(), later.failed.len()), (1, 0), "{:?}", later.failed);
     }
 
     /// A broken file is read once and then remembered until it changes; the same folder

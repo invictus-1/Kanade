@@ -87,7 +87,7 @@ Windows may warn that the installer is unrecognised, because it isn't code-signe
 
 ### Updates
 
-Kanade checks GitHub for a new version once a day (you can turn this off). **Settings → Updates** installs it in one click and restarts Kanade, keeping your pianos, songs, settings and progress.
+Kanade looks on GitHub for a new version every 12 hours (you can turn this off). An update only runs if it carries the 生活 Suite's own signature. **Settings → Updates** installs it in one click and restarts Kanade, keeping your pianos, songs, settings and progress.
 
 ## Keyboard shortcuts
 
@@ -111,7 +111,7 @@ Kanade checks GitHub for a new version once a day (you can turn this off). **Set
 ## FAQ
 
 **Is Kanade really free?**
-Yes. There's no account, trial or paid tier, and every feature is in the download.
+Yes. There's no account, trial or paid tier, and every feature is in the download. If you paid someone for it, the money didn't go to the people who made it: the official copy is here.
 
 **Do I need a MIDI keyboard?**
 No. You can watch and listen to any song, and practise on your computer keyboard (`A`–`K` and the row above for sharps), with scoring and "wait for me" just like a piano. A MIDI keyboard gives you real keys, more octaves and touch sensitivity.
@@ -143,5 +143,9 @@ node tools/readme-shots.mjs        # retake the README screenshots (needs the pr
 - [sfizz](https://sfz.tools/sfizz/), BSD 2-Clause.
 - Fonts: Cormorant Garamond, Manrope and JetBrains Mono, SIL Open Font License 1.1, bundled with the app through [Fontsource](https://fontsource.org/).
 - Built with [Tauri](https://tauri.app/), React and Rust.
+
+## Licence
+
+Kanade is free software under the [GPLv3](LICENSE) with [additional terms](ADDITIONAL-TERMS.md): use it, change it and share it, but keep the credits, share your source, and don't pass it off as yours. Parts made by others keep their own licences, listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 <sub>Keywords: free Synthesia alternative, piano learning app, learn piano with MIDI, falling notes piano, MIDI player with piano roll, MIDI keyboard practice, piano tutor for Windows.</sub>

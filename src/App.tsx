@@ -141,8 +141,14 @@ export default function App() {
   const [loadingPiano, setLoadingPiano] = useState<string | null>(null);
   const [readyPiano, setReadyPiano] = useState<string | null>(null);
 
+  // The output can change, go away or turn up at any time.
   useEffect(() => {
-    engine.audioInfo().then(setAudio).catch(() => setAudio(null));
+    const look = () => engine.audioInfo().then((a) => setAudio((old) => (JSON.stringify(old) === JSON.stringify(a) ? old : a))).catch(() => setAudio(null));
+    look();
+    const every = setInterval(look, 3000);
+    return () => clearInterval(every);
+  }, []);
+  useEffect(() => {
     engine.instruments().then(setInstruments);
   }, []);
 
@@ -151,6 +157,7 @@ export default function App() {
     setLoadingPiano(id);
     try {
       const r = await engine.loadInstrument(id);
+      if (!r) return; // another piano was picked meanwhile
       setReadyPiano(r.id);
       const name = instruments.find((i) => i.id === id)?.name ?? id;
       toast({ tone: "good", title: `${name} is ready`, message: `${r.regions.toLocaleString("en-US")} sample zones loaded in ${r.seconds.toFixed(1)} s.` }, 3000);
@@ -317,7 +324,9 @@ export default function App() {
         });
       }
       if (s.open) void openRef.current(s.open);
+      else if (s.settings) openSettingsRef.current();
     }).catch(() => {});
+    return engine.on("open-settings", () => openSettingsRef.current());
   }, []);
 
   // Drop a MIDI file anywhere on the window. Listened for once: the listener is added

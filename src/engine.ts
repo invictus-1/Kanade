@@ -26,7 +26,7 @@ export interface Score { perfect: number; good: number; wrong: number; missed: n
 export interface Status { position: number; playing: boolean; finished: boolean; ready: boolean; voices: number; sampleRate: number; bufferFrames: number; overruns: number; instrument: string | null; waiting: boolean; score: Score }
 export interface MidiDevices { inputs: string[]; connected: string | null; preferred: string | null; enabled: boolean }
 export interface Practice { left: boolean; right: boolean; wait: boolean }
-export interface Startup { firstRun: { theme?: string; folders?: string[] } | null; open: string | null }
+export interface Startup { firstRun: { theme?: string; folders?: string[] } | null; open: string | null; settings: boolean }
 export interface AudioInfo { available: boolean; device: string; sampleRate: number; error: string | null }
 /** The latest release on GitHub; `notes` is GitHub Markdown, `size` the installer's bytes. */
 export interface UpdateInfo { current: string; latest: string; newer: boolean; title: string; notes: string; page: string; published: string; size: number }
@@ -35,7 +35,7 @@ export interface WindowPrefs { remember: boolean; fullscreen: boolean }
 
 const real = {
   instruments: () => invoke<Instrument[]>("instruments"),
-  loadInstrument: (id: string) => invoke<LoadResult>("load_instrument", { id }),
+  loadInstrument: (id: string) => invoke<LoadResult | null>("load_instrument", { id }),
   openSong: (path: string) => invoke<Song>("open_song", { path }),
   peekSong: (path: string) => invoke<Song>("peek_song", { path }),
   bundledSongs: () => invoke<SongFile[]>("bundled_songs"),
@@ -72,7 +72,7 @@ const real = {
   /** Full screen on, off, or (no argument) the other way; returns the new state. */
   setFullscreen: (on?: boolean) => invoke<boolean>("set_fullscreen", { on: on ?? null }),
   /** Subscribes to an engine event; returns the unsubscribe function. */
-  on: <T,>(event: "midi-note" | "midi-devices" | "library-changed" | "update-progress", cb: (payload: T) => void): (() => void) => {
+  on: <T,>(event: "midi-note" | "midi-devices" | "library-changed" | "update-progress" | "open-settings", cb: (payload: T) => void): (() => void) => {
     const p = listen<T>(event, (e) => cb(e.payload));
     return () => void p.then((u) => u());
   },
@@ -150,7 +150,7 @@ function makePreviewEngine(): typeof real {
     resetScore: async () => { score = emptyScore(); },
     on: () => () => {},
     audioInfo: async () => ({ available: true, device: "Preview (no sound)", sampleRate: 48000, error: null }),
-    startup: async () => ({ firstRun: null, open: null }),
+    startup: async () => ({ firstRun: null, open: null, settings: false }),
     checkUpdate: async () => {
       await new Promise((r) => setTimeout(r, 600));
       // One patch release ahead of this copy.
