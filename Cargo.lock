@@ -2179,7 +2179,7 @@ dependencies = [
 
 [[package]]
 name = "kanade"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "kanade-engine",
@@ -2198,7 +2198,7 @@ dependencies = [
 
 [[package]]
 name = "kanade-engine"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "anyhow",
  "cpal",
@@ -2210,7 +2210,7 @@ dependencies = [
 
 [[package]]
 name = "kanade-setup"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "mslnk",
  "serde",

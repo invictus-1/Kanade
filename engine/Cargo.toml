@@ -1,6 +1,6 @@
 [package]
 name = "kanade-engine"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "Kanade's audio engine: sfizz sampler, MIDI file sequencer and audio output"
 license = "GPL-3.0-only"

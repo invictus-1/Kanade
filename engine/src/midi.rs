@@ -9,6 +9,11 @@ use std::path::Path;
 /// Bigger files are refused unread. Real piano MIDI is well under 1 MB; even
 /// "black MIDI" showpieces with millions of notes stay under this.
 pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// And so are files with more events than this: every event takes far more memory than its 3 bytes
+/// on disk. Room for "black MIDI" with 4 million notes.
+const MAX_EVENTS: usize = 8_000_000;
+/// Files over this size are read one at a time, so a folder of them can't use up the memory.
+const BIG: u64 = 2 * 1024 * 1024;
 /// Songs longer than this are taken to be broken (or crafted) timing.
 pub const MAX_SECONDS: f64 = 6.0 * 60.0 * 60.0;
 /// The tempo a file gets when it names none, or names an impossible one.
@@ -144,9 +149,12 @@ impl TempoMap {
 }
 
 pub fn load(path: &Path) -> anyhow::Result<Song> {
-    if std::fs::metadata(path)?.len() > MAX_FILE_BYTES {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let size = std::fs::metadata(path)?.len();
+    if size > MAX_FILE_BYTES {
         bail!("the file is too big to be a MIDI song");
     }
+    let _turn = (size > BIG).then(|| TURN.lock().unwrap_or_else(|e| e.into_inner()));
     let bytes = std::fs::read(path)?;
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Untitled".into());
     parse(&bytes, &stem)
@@ -258,6 +266,9 @@ fn useful_subtitle(embedded: &str, name: &str) -> Option<String> {
 }
 
 pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
+    if bytes.len() as u64 > BIG && midly::parse(bytes)?.1.flatten().map(|track| track.count()).sum::<usize>() > MAX_EVENTS {
+        bail!("the file has too many notes to play");
+    }
     let smf = Smf::parse(bytes)?;
 
     // Pass 1: tempo changes from every track (type 1 files keep them in track 0).
@@ -487,7 +498,7 @@ mod tests {
             track.extend_from_slice(bytes);
         }
         track.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
-        let mut f = b"MThd      ".to_vec();
+        let mut f = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01".to_vec();
         f.extend_from_slice(&division);
         f.extend_from_slice(b"MTrk");
         f.extend_from_slice(&(track.len() as u32).to_be_bytes());
@@ -550,6 +561,18 @@ mod tests {
         let s = parse(&smf(PPQ_480, &evs), "x").unwrap();
         assert_eq!(s.notes.len(), 20_000);
         assert!(started.elapsed().as_secs_f64() < 2.0, "took {:?}", started.elapsed());
+    }
+
+    /// Zips to almost nothing, and took several GB of memory.
+    #[test]
+    fn too_many_events_are_refused() {
+        let mut track = vec![0, 0x90, 60, 1];
+        track.resize(4 + 3 * (MAX_EVENTS + 1), 0);
+        track[4..].chunks_exact_mut(3).for_each(|e| e.copy_from_slice(&[0, 60, 1]));
+        let mut f = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x01\xe0MTrk".to_vec();
+        f.extend((track.len() as u32).to_be_bytes());
+        f.extend(track);
+        assert!(parse(&f, "x").unwrap_err().to_string().contains("too many notes"));
     }
 
     #[test]

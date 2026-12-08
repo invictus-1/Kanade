@@ -89,6 +89,7 @@ struct Progress {
 
 fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
+        .https_only(true)
         .timeout_connect(Duration::from_secs(15))
         .timeout_read(Duration::from_secs(30))
         .user_agent(concat!("Kanade/", env!("CARGO_PKG_VERSION")))
