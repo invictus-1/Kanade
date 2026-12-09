@@ -84,7 +84,8 @@ interface Colours { right: string; left: string; onRight: string; onLeft: string
  * Soft glows that look like canvas shadowBlur but cost three image copies each. A box of the
  * note's width is blurred once into a small picture (per colour and width; a keyboard has only
  * a couple of widths), then drawn in three pieces: the top and bottom as they are and the middle
- * stretched to the note's height. `blur` is the shadowBlur it stands in for, in device pixels.
+ * stretched to the note's height. On a note too short for both ends, each is cut off where they
+ * meet. `blur` is the shadowBlur it stands in for, in device pixels.
  */
 export function glowPainter(g: CanvasRenderingContext2D, blur: number) {
   const reach = Math.ceil(blur * 1.7);
@@ -108,8 +109,18 @@ export function glowPainter(g: CanvasRenderingContext2D, blur: number) {
     let img = pictures.get(key);
     if (!img) pictures.set(key, (img = picture(col, wp, r)));
     const m = reach / unit, ox = x - m, ow = w + 2 * m, oy = y - m, oh = h + 2 * m;
-    // The ends: the glow beyond the note and as far into it as the end still shows (less on short notes).
-    const end = Math.min((2 * reach) / unit, oh / 2);
+    if (h <= 0) return;
+    if (h < 2 * m) {
+      // They meet on a whole pixel, so no seam shows. The shorter the box, the fainter its shadow.
+      const alpha = g.globalAlpha, cut = Math.round((y + h / 2) * unit) / unit - oy, top = cut * unit, bottom = (oh - cut) * unit;
+      g.globalAlpha = alpha * (1 - (1 - h / (2 * m)) ** 5);
+      g.drawImage(img, 0, 0, img.width, top, ox, oy, ow, cut);
+      g.drawImage(img, 0, img.height - bottom, img.width, bottom, ox, oy + cut, ow, oh - cut);
+      g.globalAlpha = alpha;
+      return;
+    }
+    // The ends: the glow beyond the note and as far into it as the end still shows.
+    const end = 2 * m;
     g.drawImage(img, 0, 0, img.width, 2 * reach, ox, oy, ow, end);
     if (oh > 2 * end) g.drawImage(img, 0, 3 * reach, img.width, 1, ox, oy + end, ow, oh - 2 * end);
     g.drawImage(img, 0, 4 * reach, img.width, 2 * reach, ox, oy + oh - end, ow, end);

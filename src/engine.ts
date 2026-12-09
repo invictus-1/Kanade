@@ -71,6 +71,8 @@ const real = {
   setRememberWindow: (remember: boolean) => invoke<void>("set_remember_window", { remember }),
   /** Full screen on, off, or (no argument) the other way; returns the new state. */
   setFullscreen: (on?: boolean) => invoke<boolean>("set_fullscreen", { on: on ?? null }),
+  /** The title bar's colour: red, green, blue. */
+  setTitleBar: (colour: [number, number, number]) => invoke<void>("set_title_bar", { colour }),
   /** Subscribes to an engine event; returns the unsubscribe function. */
   on: <T,>(event: "midi-note" | "midi-devices" | "library-changed" | "update-progress" | "open-settings", cb: (payload: T) => void): (() => void) => {
     const p = listen<T>(event, (e) => cb(e.payload));
@@ -173,6 +175,7 @@ function makePreviewEngine(): typeof real {
       if (!want && document.fullscreenElement) await document.exitFullscreen().catch(() => {});
       return want;
     },
+    setTitleBar: async () => {},
   };
 }
 

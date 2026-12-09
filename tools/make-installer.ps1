@@ -1,7 +1,7 @@
 # Builds Kanade's installers into dist-installer/:
 #   Kanade Setup <version>.exe          the web installer: the app, downloads the pianos from GitHub
 #   Kanade Setup <version> Offline.exe  everything in one file, no internet needed
-#   v<version>/                          both under their GitHub names, the web one signed with the suite key
+#   v<version>/                          both under their GitHub names; the web one is signed there afterwards
 #   pianos/<name>.pack (+ .json)         the piano packs, published once on the "$PianoTag" release
 #
 #   pwsh tools/make-installer.ps1             # build everything, then pack
@@ -87,7 +87,8 @@ foreach ($f in @($web, "$rel\kanade-setup.exe", "$rel\kanade.exe", "$rel\sfizz.d
 }
 
 # What goes on GitHub, under the names GitHub would give it. The signature names its file, so it has to be
-# made from the copy with that name. Kanade and the Seikatsu hub only run a setup with this signature.
+# made from the copy with that name, through Security\keys.ps1: the key has a password.
+# Kanade and the Seikatsu hub only run a setup with this signature.
 $rls = Join-Path $out "v$version"
 New-Item -ItemType Directory -Force $rls | Out-Null
 $signed = Join-Path $rls "Kanade.Setup.$version.exe"
@@ -95,8 +96,10 @@ Copy-Item $web $signed -Force
 $big = Join-Path $rls "Kanade.Setup.$version.Offline.exe"
 if (Test-Path $big) { Remove-Item $big }
 New-Item -ItemType HardLink -Path $big -Target $offline | Out-Null
-node "$root/node_modules/@tauri-apps/cli/tauri.js" signer sign -f "$env:USERPROFILE\.seikatsu-release\update.key" -p '' $signed | Out-Null
-if ($LASTEXITCODE -or -not (Test-Path "$signed.sig")) { throw "signing failed" }
+# The old signature doesn't fit any more.
+if (Test-Path "$signed.sig") { Move-Item "$signed.sig" (Join-Path $rls "old.sig") -Force }
 
 Get-ChildItem $out -Recurse -File | Where-Object { $_.Extension -in ".exe", ".pack" } |
     Select-Object @{ n = "File"; e = { $_.FullName.Substring($out.Length + 1) } }, @{ n = "MB"; e = { [math]::Round($_.Length / 1MB, 1) } }
+"Now sign the web installer: put this line into Security\to-sign.txt and run Security\keys.ps1."
+"seikatsu Kanade\dist-installer\v$version\$(Split-Path $signed -Leaf)"

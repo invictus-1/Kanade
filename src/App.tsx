@@ -119,6 +119,17 @@ export default function App() {
   // ---------- theme ----------
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", settings.theme);
+    // Windows' title bar fades along with the page.
+    let on = true;
+    const follow = async () => {
+      for (let fading = true; on && fading; await new Promise(requestAnimationFrame)) {
+        fading = document.body.getAnimations().length > 0;
+        const [r, g, b] = getComputedStyle(document.body).backgroundColor.match(/\d+/g)!.map(Number);
+        await engine.setTitleBar([r, g, b]);
+      }
+    };
+    follow().catch(() => {});
+    return () => void (on = false);
   }, [settings.theme]);
   // F11: full screen on or off, from any screen (Kanade remembers it for next time).
   useEffect(() => {

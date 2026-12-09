@@ -592,7 +592,8 @@ pub fn run() {
             update::open_release_page,
             window::window_prefs,
             window::set_remember_window,
-            window::set_fullscreen
+            window::set_fullscreen,
+            window::set_title_bar
         ])
         .build(tauri::generate_context!())
         .expect("error while running Kanade")

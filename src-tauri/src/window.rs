@@ -3,6 +3,7 @@
 //! once it has been put back, so it never opens small and then jumps.
 
 use serde::{Deserialize, Serialize};
+use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewWindow, Window, WindowEvent};
@@ -59,8 +60,60 @@ fn on_screen(r: &Rect, monitors: &[(i32, i32, u32, u32)]) -> bool {
     monitors.iter().any(|&(x, y, w, h)| tx >= x && tx < x + w as i32 && ty >= y && ty < y + h as i32)
 }
 
+/// The title bar's colour now: red, green, blue. It starts as the window's background (tauri.conf.json).
+static TITLE_BAR: Mutex<[u8; 3]> = Mutex::new([0x0b, 0x0a, 0x08]);
+
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(hwnd: *mut c_void, attribute: u32, value: *const c_void, size: u32) -> i32;
+}
+
+/// Gives Windows' title bar its colour, with light or dark text to suit. Windows 10 only knows light and dark.
+fn paint_title_bar(hwnd: *mut c_void) {
+    const USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    const CAPTION_COLOR: u32 = 35;
+    let [r, g, b] = *TITLE_BAR.lock().unwrap();
+    let dark = 299 * r as u32 + 587 * g as u32 + 114 * b as u32 <= 127_500;
+    for (attribute, value) in [(USE_IMMERSIVE_DARK_MODE, dark as u32), (CAPTION_COLOR, u32::from_le_bytes([r, g, b, 0]))] {
+        unsafe { DwmSetWindowAttribute(hwnd, attribute, (&raw const value).cast(), 4) };
+    }
+}
+
+#[link(name = "comctl32")]
+extern "system" {
+    fn SetWindowSubclass(hwnd: *mut c_void, proc: SubclassProc, id: usize, data: usize) -> i32;
+    fn DefSubclassProc(hwnd: *mut c_void, msg: u32, w: usize, l: isize) -> isize;
+}
+type SubclassProc = unsafe extern "system" fn(*mut c_void, u32, usize, isize, usize, usize) -> isize;
+
+/// Any change in Windows' settings puts its own light or dark back, mostly without an event. This
+/// repaints right after. Call on the main thread.
+fn keep_title_bar(hwnd: *mut c_void) {
+    unsafe extern "system" fn after(hwnd: *mut c_void, msg: u32, w: usize, l: isize, _: usize, _: usize) -> isize {
+        const WM_SETTINGCHANGE: u32 = 0x1a;
+        let done = DefSubclassProc(hwnd, msg, w, l);
+        if msg == WM_SETTINGCHANGE {
+            paint_title_bar(hwnd);
+        }
+        done
+    }
+    unsafe { SetWindowSubclass(hwnd, after, 1, 0) };
+}
+
+#[tauri::command]
+pub fn set_title_bar(window: WebviewWindow, colour: [u8; 3]) {
+    *TITLE_BAR.lock().unwrap() = colour;
+    if let Ok(hwnd) = window.hwnd() {
+        paint_title_bar(hwnd.0);
+    }
+}
+
 /// Puts the window back the way it was left, then shows it.
 pub fn restore<R: Runtime>(window: &WebviewWindow<R>) {
+    if let Ok(hwnd) = window.hwnd() {
+        paint_title_bar(hwnd.0);
+        keep_title_bar(hwnd.0);
+    }
     let app = window.app_handle();
     let saved = load(app);
     *app.state::<WindowMemory>().0.lock().unwrap() = saved.clone();

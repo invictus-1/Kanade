@@ -722,7 +722,7 @@ fn main() {
     app.run(move |handle, event| {
         if let tauri::RunEvent::Exit = event {
             if let Some((files, dirs)) = handle.state::<Setup>().cleanup.lock().unwrap().take() {
-                system::delete_after_exit(&files, &dirs);
+                system::step_aside(&files, &dirs);
             }
         }
     });
