@@ -26,11 +26,15 @@ export interface Score { perfect: number; good: number; wrong: number; missed: n
 export interface Status { position: number; playing: boolean; finished: boolean; ready: boolean; voices: number; sampleRate: number; bufferFrames: number; overruns: number; instrument: string | null; waiting: boolean; score: Score }
 export interface MidiDevices { inputs: string[]; connected: string | null; preferred: string | null; enabled: boolean }
 export interface Practice { left: boolean; right: boolean; wait: boolean }
-export interface Startup { firstRun: { theme?: string; folders?: string[] } | null; open: string | null; settings: boolean }
+export interface Startup { firstRun: { theme?: string; folders?: string[] } | null; open: string | null; settings: boolean; /** The last run ended without closing. */ crashed: boolean }
 export interface AudioInfo { available: boolean; device: string; sampleRate: number; error: string | null }
 /** The latest release on GitHub; `notes` is GitHub Markdown, `size` the installer's bytes. */
 export interface UpdateInfo { current: string; latest: string; newer: boolean; title: string; notes: string; page: string; published: string; size: number }
 export interface UpdateProgress { done: number; total: number }
+/** Something that went wrong (src-tauri/src/problems.rs). `when` is "2026-12-12 16:40"; `spot` a source file and line. */
+export interface ProblemEntry { when: string; version: string; place: string; what: string; fix: string; code: number; detail: string; spot: string; times: number }
+/** `report` is exactly what gets copied. */
+export interface ProblemLog { on: boolean; list: ProblemEntry[]; report: string }
 export interface WindowPrefs { remember: boolean; fullscreen: boolean }
 
 const real = {
@@ -73,6 +77,12 @@ const real = {
   setFullscreen: (on?: boolean) => invoke<boolean>("set_fullscreen", { on: on ?? null }),
   /** The title bar's colour: red, green, blue. */
   setTitleBar: (colour: [number, number, number]) => invoke<void>("set_title_bar", { colour }),
+  problemLog: () => invoke<ProblemLog>("problem_log"),
+  /** Both say whether the file could be changed. */
+  clearProblems: () => invoke<boolean>("clear_problems"),
+  recordProblems: (on: boolean) => invoke<boolean>("record_problems", { on }),
+  /** Where the page failed. It takes numbers only. */
+  pageProblem: (whole: boolean, line: number, column: number) => invoke<void>("page_problem", { whole, line, column }),
   /** Subscribes to an engine event; returns the unsubscribe function. */
   on: <T,>(event: "midi-note" | "midi-devices" | "library-changed" | "update-progress" | "open-settings", cb: (payload: T) => void): (() => void) => {
     const p = listen<T>(event, (e) => cb(e.payload));
@@ -102,6 +112,7 @@ function makePreviewEngine(): typeof real {
   const lib = previewLibrary();
   let practice: Practice = { left: false, right: false, wait: false };
   let score = emptyScore();
+  let problems = previewProblems();
   const demo = (path: string): Song => {
     const notes = preludeNotes();
     duration = Math.max(...notes.map((n) => n.s + n.d));
@@ -152,7 +163,7 @@ function makePreviewEngine(): typeof real {
     resetScore: async () => { score = emptyScore(); },
     on: () => () => {},
     audioInfo: async () => ({ available: true, device: "Preview (no sound)", sampleRate: 48000, error: null }),
-    startup: async () => ({ firstRun: null, open: null, settings: false }),
+    startup: async () => ({ firstRun: null, open: null, settings: false, crashed: new URLSearchParams(location.search).has("crashed") }),
     checkUpdate: async () => {
       await new Promise((r) => setTimeout(r, 600));
       // One patch release ahead of this copy.
@@ -176,6 +187,27 @@ function makePreviewEngine(): typeof real {
       return want;
     },
     setTitleBar: async () => {},
+    problemLog: async () => problems,
+    clearProblems: async () => { problems = { ...problems, list: [], report: "" }; return true; },
+    recordProblems: async (on) => { problems = { on, list: [], report: "" }; return true; },
+    pageProblem: async (whole, line, column) => {
+      const e: ProblemEntry = { when: "2026-12-12 16:40", version: __APP_VERSION__, place: "Kanade's window", what: whole ? "The whole window stopped working." : "Part of the window stopped working.", fix: "Close Kanade and open it again.", code: whole ? 4 : 3, detail: `page ${line}:${column}`, spot: "lib.rs 1", times: 1 };
+      if (problems.on) problems = { ...problems, list: [e, ...problems.list] };
+    },
+  };
+}
+
+/** Made-up problems for UI work in the browser. */
+function previewProblems(): ProblemLog {
+  const v = __APP_VERSION__;
+  return {
+    on: true,
+    list: [
+      { when: "2026-12-12 16:40", version: v, place: "Opening a song", what: "The file is damaged, or isn't really a MIDI file.", fix: "Get the file again.", code: 31, detail: "", spot: "lib.rs 292", times: 1 },
+      { when: "2026-12-11 09:12", version: v, place: "Playing sound", what: "Windows had no sound output Kanade could use.", fix: "Check that speakers or headphones are connected and picked in Windows' sound settings.", code: 10, detail: "", spot: "lib.rs 467", times: 214 },
+      { when: "2026-12-08 21:03", version: v, place: "Reading the library", what: "The song list couldn't be saved, so the next start is slower.", fix: "Check that the disk isn't full.", code: 41, detail: "Windows error 112", spot: "library.rs 226", times: 1 },
+    ],
+    report: `Kanade ${v}, Windows 10.0.26300\n\n2026-12-12 16:40  Kanade ${v}\nOpening a song: The file is damaged, or isn't really a MIDI file.\ncode 31, lib.rs 292\n\n2026-12-11 09:12  Kanade ${v}\nPlaying sound: Windows had no sound output Kanade could use.\ncode 10, lib.rs 467, 214 times\n\n2026-12-08 21:03  Kanade ${v}\nReading the library: The song list couldn't be saved, so the next start is slower.\ncode 41, Windows error 112, library.rs 226\n`,
   };
 }
 

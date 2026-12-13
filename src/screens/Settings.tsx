@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { K } from "../ds";
-import { engine, inTauri, type AudioInfo, type FolderSuggestion, type Library, type MidiDevices, type UpdateInfo, type UpdateProgress, type WindowPrefs } from "../engine";
+import { engine, inTauri, type AudioInfo, type FolderSuggestion, type Library, type MidiDevices, type ProblemLog, type UpdateInfo, type UpdateProgress, type WindowPrefs } from "../engine";
 import { store, stored, THEMES, type Intensity, type KeyEffect, type Settings } from "../store";
 import type { PianoState } from "../App";
 import { layout } from "../keys";
@@ -10,13 +10,14 @@ import { ACCIDENTALS, NAME_STYLES, type Accidentals, type NameStyle } from "../n
 
 const PREVIEW_MAP = layout(48, 72);
 
-export type Section = "library" | "sound" | "appearance" | "playback" | "updates" | "about";
-const SECTIONS: { id: Section; label: string; icon: "folder" | "headphones" | "palette" | "keys" | "import" | "info" }[] = [
+export type Section = "library" | "sound" | "appearance" | "playback" | "updates" | "problems" | "about";
+const SECTIONS: { id: Section; label: string; icon: "folder" | "headphones" | "palette" | "keys" | "import" | "warn" | "info" }[] = [
   { id: "library", label: "Library", icon: "folder" },
   { id: "sound", label: "Sound", icon: "headphones" },
   { id: "appearance", label: "Appearance", icon: "palette" },
   { id: "playback", label: "Playback", icon: "keys" },
   { id: "updates", label: "Updates", icon: "import" },
+  { id: "problems", label: "Problems", icon: "warn" },
   { id: "about", label: "About", icon: "info" },
 ];
 
@@ -80,6 +81,7 @@ export function SettingsScreen({ active, section, onSection, settings, update, p
             {section === "appearance" && <AppearanceSection settings={settings} update={update} />}
             {section === "playback" && <PlaybackSection settings={settings} update={update} />}
             {section === "updates" && <UpdatesSection settings={settings} update={update} updateInfo={updateInfo} onUpdateInfo={onUpdateInfo} />}
+            {section === "problems" && <ProblemsSection />}
             {section === "about" && <AboutSection piano={piano} />}
           </div>
         </div>
@@ -468,6 +470,68 @@ function UpdatesSection({ settings, update, updateInfo, onUpdateInfo }: Pick<Pro
         <div className="set-toggles">
           <K.Toggle label="Check for updates automatically" description="About twice a day. Kanade only lets you know; nothing is installed until you choose to update." checked={settings.checkUpdates} onChange={(v: boolean) => update({ checkUpdates: v })} />
         </div>
+      </Group>
+    </>
+  );
+}
+
+/** "2026-12-12 16:40" the way this PC writes it. */
+function told(when: string) {
+  const [y, m, d, h, min] = when.split(/\D/).map(Number);
+  return new Date(y, m - 1, d, h, min).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+/** What went wrong lately (src-tauri/src/problems.rs), and the whole report before it's copied. */
+function ProblemsSection() {
+  const [log, setLog] = useState<ProblemLog | null>(null);
+  const [copied, setCopied] = useState<"yes" | "no" | null>(null);
+  /** The file couldn't be emptied or switched off, so it would be wrong to act as if it was. */
+  const [stuck, setStuck] = useState(false);
+  const read = useCallback(() => engine.problemLog().then(setLog).catch(() => {}), []);
+  useEffect(() => void read(), [read]);
+  const copy = async () => {
+    // What is on the screen, not what may have been added since.
+    setCopied(await navigator.clipboard.writeText(log!.report).then(() => "yes" as const, () => "no" as const));
+  };
+  const change = async (done: Promise<boolean>) => {
+    setStuck(!(await done.catch(() => false)));
+    setCopied(null);
+    await read();
+  };
+  if (!log) return null;
+  return (
+    <>
+      <Group title="Problems" intro="When something goes wrong, Kanade writes down what, where and when, so it's easier to fix. It never writes down names of songs, files or folders, or anything you typed. The list stays on this PC, and Kanade removes entries older than 30 days.">
+        {log.list.length ? (
+          <ul className="problems">
+            {log.list.map((p, i) => (
+              <li key={i} className="problem">
+                <div className="problem-head"><span className="problem-place">{p.place}</span><span className="kd-muted set-note">{told(p.when)}{p.times > 1 ? ` · ${p.times.toLocaleString("en-US")} times` : ""}</span></div>
+                <p>{p.what}</p>
+                <p className="kd-muted">{p.fix}</p>
+                <span className="kd-mono kd-muted problem-code">code {p.code}{p.detail ? ` · ${p.detail}` : ""} · {p.spot} · Kanade {p.version}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="kd-muted folder-none">{log.on ? "The list is empty." : "Recording is off."}</p>
+        )}
+      </Group>
+      {log.list.length ? (
+        <Group title="Report" intro="This is all that gets copied. Kanade never sends it: paste it wherever you ask for help.">
+          <pre className="problem-report" tabIndex={0} aria-label="The report">{log.report}</pre>
+          <div className="set-row-actions">
+            <K.Button variant="primary" onClick={copy}>Copy report</K.Button>
+            <K.Button variant="secondary" onClick={() => change(engine.clearProblems())}>Delete all</K.Button>
+            <span className="kd-muted set-note" aria-live="polite">{copied === "yes" ? "Copied." : copied === "no" ? "Couldn't copy it. Select the text above instead." : ""}</span>
+          </div>
+        </Group>
+      ) : null}
+      <Group title="Recording">
+        <div className="set-toggles">
+          <K.Toggle label="Keep a list of problems" description="Turning it off also deletes the list." checked={log.on} onChange={(v: boolean) => change(engine.recordProblems(v))} />
+        </div>
+        {stuck ? <p className="upd-error" role="alert">That didn't work, so nothing has changed. Another program may be using the file with the list. Wait a moment and try again.</p> : null}
       </Group>
     </>
   );

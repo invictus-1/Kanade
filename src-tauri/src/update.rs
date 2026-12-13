@@ -4,6 +4,8 @@
 //! `--update`: Setup then waits for Kanade to close, installs over it (keeping the pianos,
 //! settings and progress) and opens Kanade again.
 
+use crate::problem_list::Problem;
+use crate::problems::{note, Detail};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -103,19 +105,36 @@ fn version(s: &str) -> Option<(u64, u64, u64)> {
     Some((parts.next()??, parts.next().flatten().unwrap_or(0), parts.next().flatten().unwrap_or(0)))
 }
 
+/// Notes a failed answer (its number at most) and hands it on.
+#[track_caller]
+fn noted(p: Problem, e: ureq::Error) -> ureq::Error {
+    note(p, if let ureq::Error::Status(n, _) = &e { Detail::Http(*n) } else { Detail::None });
+    e
+}
+
+fn unsaved(e: std::io::Error) -> String {
+    note(Problem::UpdateSave, &e);
+    format!("Couldn't save the update: {e}")
+}
+
 fn latest() -> Result<(UpdateInfo, Option<Asset>), String> {
     let resp = agent()
         .get(&format!("https://api.github.com/repos/{REPO}/releases/latest"))
         .set("Accept", "application/vnd.github+json")
         .call()
+        .map_err(|e| noted(Problem::UpdateCheck, e))
         .map_err(|e| match e {
             ureq::Error::Status(404, _) => "No releases have been published yet.".to_string(),
             ureq::Error::Status(403 | 429, _) => "GitHub is limiting requests right now. Try again in a few minutes.".to_string(),
             ureq::Error::Status(code, _) => format!("GitHub answered with an error ({code})."),
             ureq::Error::Transport(_) => "Couldn't reach GitHub. Check the internet connection and try again.".to_string(),
         })?;
-    let body = resp.into_string().map_err(|e| format!("Couldn't read GitHub's answer: {e}"))?;
-    let r: Value = serde_json::from_str(&body).map_err(|e| format!("Couldn't read GitHub's answer: {e}"))?;
+    let unclear = |e: String| {
+        note(Problem::UpdateCheck, Detail::None);
+        format!("Couldn't read GitHub's answer: {e}")
+    };
+    let body = resp.into_string().map_err(|e| unclear(e.to_string()))?;
+    let r: Value = serde_json::from_str(&body).map_err(|e| unclear(e.to_string()))?;
     let s = |k: &str| r[k].as_str().unwrap_or_default().to_string();
     let tag = s("tag_name");
     let current = env!("CARGO_PKG_VERSION").to_string();
@@ -148,28 +167,34 @@ fn signature(asset: &Asset) -> Result<String, String> {
         .ok()
         .and_then(|r| r.into_reader().take(64 << 10).read_to_string(&mut sig).ok())
         .map(|_| sig)
-        .ok_or_else(|| "The update's signature couldn't be read, so it wasn't run. Try again, or download it from the release page.".to_string())
+        .ok_or_else(|| {
+            note(Problem::UpdateDownload, Detail::None);
+            "The update's signature couldn't be read, so it wasn't run. Try again, or download it from the release page.".to_string()
+        })
 }
 
 fn download(asset: &Asset, to: &PathBuf, mut progress: impl FnMut(u64, u64)) -> Result<(), String> {
-    let resp = agent().get(&asset.url).call().map_err(|e| match e {
+    let resp = agent().get(&asset.url).call().map_err(|e| noted(Problem::UpdateDownload, e)).map_err(|e| match e {
         ureq::Error::Status(code, _) => format!("GitHub answered with an error ({code}) while downloading the update."),
         ureq::Error::Transport(_) => "The download was interrupted. Check the internet connection and try again.".to_string(),
     })?;
     let total = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(asset.size);
     let part = to.with_extension("part");
-    let mut out = File::create(&part).map_err(|e| format!("Couldn't save the update: {e}"))?;
+    let mut out = File::create(&part).map_err(unsaved)?;
     let mut body = resp.into_reader();
     let mut hash = Sha256::new();
     let mut buf = vec![0u8; 256 << 10];
     let (mut done, mut told) = (0u64, Instant::now());
     loop {
-        let n = body.read(&mut buf).map_err(|_| "The download was interrupted. Try again.".to_string())?;
+        let n = body.read(&mut buf).map_err(|e| {
+            note(Problem::UpdateDownload, &e);
+            "The download was interrupted. Try again.".to_string()
+        })?;
         if n == 0 {
             break;
         }
         hash.update(&buf[..n]);
-        out.write_all(&buf[..n]).map_err(|e| format!("Couldn't save the update: {e}"))?;
+        out.write_all(&buf[..n]).map_err(unsaved)?;
         done += n as u64;
         if done > asset.size {
             break; // more than GitHub said: the check below refuses it
@@ -184,12 +209,13 @@ fn download(asset: &Asset, to: &PathBuf, mut progress: impl FnMut(u64, u64)) -> 
     // Both are required (see `verifiable`): an installer that can't be checked is never run.
     let damaged = asset.size == 0 || done != asset.size || asset.sha256.as_deref() != Some(digest.as_str());
     if damaged {
+        note(Problem::UpdateDamaged, Detail::None);
         let _ = fs::remove_file(&part);
         return Err("The update was damaged on the way, so it wasn't run. Try again.".into());
     }
     progress(done, done);
     let _ = fs::remove_file(to);
-    fs::rename(&part, to).map_err(|e| format!("Couldn't save the update: {e}"))
+    fs::rename(&part, to).map_err(unsaved)
 }
 
 /// Whether GitHub gave a size and a well-formed SHA-256 for the installer: without both
@@ -224,10 +250,11 @@ async fn download_and_run(app: AppHandle) -> Result<(), String> {
         }
         let asset = asset.ok_or("This release has no installer to download yet. Try again later.")?;
         if !verifiable(&asset) {
+            note(Problem::UpdateUnsafe, Detail::None);
             return Err("GitHub didn't give a checksum for this release's installer, so Kanade can't check it and won't run it. Download the update from the release page instead.".to_string());
         }
         let dir = std::env::temp_dir().join("Kanade update");
-        fs::create_dir_all(&dir).map_err(|e| format!("Couldn't save the update: {e}"))?;
+        fs::create_dir_all(&dir).map_err(unsaved)?;
         let exe = dir.join(format!("Kanade Setup {}.exe", info.latest));
         // Installers left from earlier updates.
         for old in fs::read_dir(&dir).into_iter().flatten().flatten() {
@@ -238,12 +265,19 @@ async fn download_and_run(app: AppHandle) -> Result<(), String> {
         download(&asset, &exe, |done, total| {
             let _ = handle.emit("update-progress", Progress { done, total });
         })?;
-        let data = fs::read(&exe).map_err(|e| format!("Couldn't read the update: {e}"))?;
+        let data = fs::read(&exe).map_err(|e| {
+            note(Problem::UpdateSave, &e);
+            format!("Couldn't read the update: {e}")
+        })?;
         if !signed_name(&data, &signature(&asset)?).is_some_and(|name| is_newer_setup(&name)) {
             let _ = fs::remove_file(&exe);
+            note(Problem::UpdateUnsafe, Detail::None);
             return Err("The update's signature doesn't match, so it wasn't run.".to_string());
         }
-        std::process::Command::new(&exe).arg("--update").current_dir(&dir).spawn().map_err(|e| format!("Couldn't start the installer: {e}"))?;
+        std::process::Command::new(&exe).arg("--update").current_dir(&dir).spawn().map_err(|e| {
+            note(Problem::UpdateStart, &e);
+            format!("Couldn't start the installer: {e}")
+        })?;
         Ok(())
     })
     .await

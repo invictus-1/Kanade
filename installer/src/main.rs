@@ -610,6 +610,10 @@ fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), 
     }
     let _ = fs::remove_file(dir.join(MANIFEST));
     let _ = fs::remove_file(dir.join("first-run.test.json"));
+    if !setup.test {
+        // The list of problems is no setting worth keeping, and nothing would empty it any more.
+        let _ = fs::remove_dir_all(local_data(app).join(APP_ID).join("Problems"));
+    }
     if !keep_data && !setup.test {
         let _ = fs::remove_dir_all(local_data(app).join(APP_ID));
         // The remembered window size and place (Kanade's config folder is the roaming one).

@@ -4,6 +4,8 @@
 //! A background thread looks for devices every two seconds, so a keyboard
 //! plugged in after start-up connects by itself and an unplugged one lets go.
 
+use crate::problem_list::Problem;
+use crate::problems::{note, Detail};
 use kanade_engine::{Command, Engine};
 use midir::{Ignore, MidiInput, MidiInputConnection};
 use serde::Serialize;
@@ -132,8 +134,10 @@ impl MidiIn {
                 let engine = engine.cloned();
                 let app2 = app.clone();
                 let conn = input.connect(&ports[idx], "kanade-in", move |_t, msg, _| handle(msg, engine.as_deref(), &app2), ());
-                if let Ok(conn) = conn {
-                    i.connection = Some((name, conn));
+                match conn {
+                    Ok(conn) => i.connection = Some((name, conn)),
+                    // Tried again every two seconds: the log makes one entry of it.
+                    Err(_) => note(Problem::Keyboard, Detail::None),
                 }
             }
         }

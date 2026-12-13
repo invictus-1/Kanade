@@ -8,11 +8,15 @@ compile_error!("Release builds need the pages built in: use `npx tauri build`, o
 
 mod library;
 mod midi_input;
+mod problem_list;
+mod problems;
 mod update;
 mod window;
 mod watch;
 
 use kanade_engine::{midi, Command, Engine, Hand, Practice, Song};
+use problem_list::Problem;
+use problems::{note, Detail};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -57,6 +61,8 @@ struct AppState {
     library: Arc<Mutex<library::Cache>>,
     midi_in: Mutex<Option<midi_input::MidiIn>>,
     watch: watch::FolderWatch,
+    /// The last run ended without closing. Told to the page once.
+    crashed: AtomicBool,
 }
 
 impl AppState {
@@ -64,7 +70,10 @@ impl AppState {
         self.engine.as_ref().ok_or_else(|| self.engine_error.clone().unwrap_or_else(|| "Audio output is not available".into()))
     }
     fn send(&self, cmd: Command) -> Result<(), String> {
-        self.engine()?.send(cmd).map_err(|e| e.to_string())
+        self.engine()?.send(cmd).map_err(|e| {
+            note(Problem::SoundBusy, Detail::None);
+            e.to_string()
+        })
     }
 }
 
@@ -101,7 +110,7 @@ struct InstrumentDto {
 
 #[tauri::command]
 fn instruments(state: State<AppState>) -> Vec<InstrumentDto> {
-    INSTRUMENTS
+    let list: Vec<_> = INSTRUMENTS
         .iter()
         .map(|d| InstrumentDto {
             id: d.id.into(),
@@ -110,7 +119,11 @@ fn instruments(state: State<AppState>) -> Vec<InstrumentDto> {
             credit: d.credit.into(),
             available: state.instruments_dir.as_ref().map(|dir| dir.join(d.sfz).is_file()).unwrap_or(false),
         })
-        .collect()
+        .collect();
+    if !list.iter().any(|i| i.available) {
+        note(Problem::PianoMissing, Detail::None);
+    }
+    list
 }
 
 #[derive(Serialize)]
@@ -127,13 +140,19 @@ async fn load_instrument(state: State<'_, AppState>, id: String) -> Result<Optio
     let dir = state.instruments_dir.clone().ok_or("The instruments folder was not found")?;
     let engine = state.engine()?.clone();
     let path = dir.join(def.sfz);
+    if !path.is_file() {
+        note(Problem::PianoMissing, Detail::None);
+    }
     let started = Instant::now();
     let wish = state.piano_wish.fetch_add(1, Ordering::SeqCst) + 1;
     let latest = state.piano_wish.clone();
     let report = tauri::async_runtime::spawn_blocking(move || engine.load_instrument(&path, || latest.load(Ordering::SeqCst) == wish))
         .await
         .map_err(|e| e.to_string())?
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            note(Problem::PianoLoad, number(&e));
+            e.to_string()
+        })?;
     // Another piano was picked while this one loaded.
     let Some(report) = report else { return Ok(None) };
     *state.current_instrument.lock().unwrap() = Some(id.clone());
@@ -207,6 +226,17 @@ fn song_dto(path: &Path, song: &Song) -> SongDto {
     }
 }
 
+/// What an error of the engine may say in the problem log: Windows' number, if it has one.
+fn number(e: &anyhow::Error) -> Detail {
+    e.downcast_ref::<std::io::Error>().map_or(Detail::None, Detail::from)
+}
+
+/// Why a song couldn't be opened, for the page (with all it knows) and for the problem log (without).
+fn unreadable(e: anyhow::Error) -> String {
+    note(if e.is::<std::io::Error>() { Problem::SongOpen } else { Problem::SongDamaged }, number(&e));
+    format!("Couldn't read that MIDI file: {e}")
+}
+
 #[tauri::command]
 async fn open_song(state: State<'_, AppState>, path: String) -> Result<SongDto, String> {
     let p = PathBuf::from(&path);
@@ -216,8 +246,9 @@ async fn open_song(state: State<'_, AppState>, path: String) -> Result<SongDto, 
     })
     .await
     .map_err(|e| e.to_string())?
-    .map_err(|e| format!("Couldn't read that MIDI file: {e}"))?;
+    .map_err(unreadable)?;
     if song.notes.is_empty() {
+        note(Problem::SongEmpty, Detail::None);
         return Err("That MIDI file has no notes to play.".into());
     }
     let dto = song_dto(&p, &song);
@@ -232,7 +263,7 @@ async fn peek_song(path: String) -> Result<SongDto, String> {
     tauri::async_runtime::spawn_blocking(move || midi::load(&p).map(|s| song_dto(&p, &s)))
         .await
         .map_err(|e| e.to_string())?
-        .map_err(|e| format!("Couldn't read that MIDI file: {e}"))
+        .map_err(unreadable)
 }
 
 #[derive(Serialize)]
@@ -453,6 +484,8 @@ struct Startup {
     open: Option<String>,
     /// Started with `--settings` (the Seikatsu hub does that).
     settings: bool,
+    /// The last run ended without closing.
+    crashed: bool,
 }
 
 /// This copy's arguments. `args()` would panic on a file name that isn't valid text.
@@ -471,14 +504,14 @@ fn startup(app: tauri::AppHandle, state: State<AppState>) -> Startup {
     static ASKED: AtomicBool = AtomicBool::new(false);
     if ASKED.swap(true, Ordering::SeqCst) {
         let _ = state.send(Command::Pause);
-        return Startup { first_run: None, open: None, settings: false };
+        return Startup { first_run: None, open: None, settings: false, crashed: false };
     }
     let first_run = app.path().app_local_data_dir().ok().map(|d| d.join("first-run.json")).and_then(|f| {
         let bytes = std::fs::read(&f).ok()?;
         let _ = std::fs::remove_file(&f);
         serde_json::from_slice(&bytes).ok()
     });
-    Startup { first_run, open: midi_arg(arguments(), None), settings: wants_settings(arguments()) }
+    Startup { first_run, open: midi_arg(arguments(), None), settings: wants_settings(arguments()), crashed: state.crashed.swap(false, Ordering::SeqCst) }
 }
 
 /// The first argument that is an existing MIDI file; relative ones are taken from `cwd`
@@ -517,9 +550,63 @@ fn second_instance(app: &tauri::AppHandle, args: Vec<String>, cwd: String) {
 fn audio_info(state: State<AppState>) -> AudioInfo {
     match state.engine.as_ref().map(|e| (e.device(), e.sample_rate())) {
         Some((Ok(device), sample_rate)) => AudioInfo { available: true, device, sample_rate, error: None },
-        Some((Err(error), _)) => AudioInfo { available: false, device: String::new(), sample_rate: 0, error: Some(error) },
+        Some((Err(error), _)) => {
+            // Asked every three seconds: the log makes one entry of it.
+            note(Problem::Sound, Detail::None);
+            AudioInfo { available: false, device: String::new(), sample_rate: 0, error: Some(error) }
+        }
         None => AudioInfo { available: false, device: String::new(), sample_rate: 0, error: state.engine_error.clone() },
     }
+}
+
+/// A problem as the page shows it. The texts are the ones in `problem_list.rs`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProblemDto {
+    when: String,
+    version: String,
+    place: &'static str,
+    what: &'static str,
+    fix: &'static str,
+    code: u16,
+    detail: String,
+    spot: String,
+    times: u32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProblemsDto {
+    on: bool,
+    list: Vec<ProblemDto>,
+    /// Exactly what "Copy report" copies.
+    report: String,
+}
+
+#[tauri::command]
+fn problem_log() -> ProblemsDto {
+    // The list first: it reads the file again if that failed before, and so decides what is on.
+    let list = problems::list()
+        .into_iter()
+        .map(|p| ProblemDto { when: p.when, version: p.version, place: p.place, what: p.what, fix: p.fix, code: p.code, detail: p.detail, spot: p.spot, times: p.times })
+        .collect();
+    ProblemsDto { on: problems::is_on(), list, report: problems::report() }
+}
+
+#[tauri::command]
+fn clear_problems() -> bool {
+    problems::clear()
+}
+
+#[tauri::command]
+fn record_problems(on: bool) -> bool {
+    problems::set_on(on)
+}
+
+/// Something failed in the page itself. It can only say where: a line and a column.
+#[tauri::command]
+fn page_problem(whole: bool, line: u32, column: u32) {
+    note(if whole { Problem::Screen } else { Problem::Page }, Detail::Page(line, column));
 }
 
 pub fn run() {
@@ -528,11 +615,16 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(second_instance))
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // First, so whatever fails from here on is noted.
+            let crashed = app.path().app_local_data_dir().is_ok_and(|d| problems::start(&d.join("Problems")));
             // The audio engine starts here, after the single-instance check, so a second
             // copy that is about to hand over never opens the audio device.
             let (engine, engine_error) = match Engine::start() {
                 Ok(e) => (Some(Arc::new(e)), None),
-                Err(e) => (None, Some(e.to_string())),
+                Err(e) => {
+                    note(Problem::Sound, Detail::None);
+                    (None, Some(e.to_string()))
+                }
             };
             // The library cache lives with the app's other caches; bump the name when its format changes.
             let cache_dir = app.path().app_cache_dir().ok();
@@ -550,6 +642,7 @@ pub fn run() {
                 library: Arc::new(Mutex::new(library::Cache::new(file))),
                 midi_in: Mutex::new(None),
                 watch: watch::FolderWatch::default(),
+                crashed: AtomicBool::new(crashed),
             });
             let state = app.state::<AppState>();
             *state.midi_in.lock().unwrap() = Some(midi_input::MidiIn::start(app.handle().clone(), state.engine.clone()));
@@ -587,6 +680,10 @@ pub fn run() {
             status,
             audio_info,
             startup,
+            problem_log,
+            clear_problems,
+            record_problems,
+            page_problem,
             update::check_update,
             update::install_update,
             update::open_release_page,
@@ -601,6 +698,7 @@ pub fn run() {
             // Closing for an update doesn't pass through the window's close button.
             if let tauri::RunEvent::Exit = event {
                 window::save(app);
+                problems::finish();
             }
         });
 }

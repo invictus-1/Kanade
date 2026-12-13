@@ -2,6 +2,8 @@
 
 use notify_debouncer_mini::notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{new_debouncer, DebounceEventResult, DebouncedEventBatch, Debouncer};
+use crate::problem_list::Problem;
+use crate::problems::{note, Detail};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -33,12 +35,19 @@ impl FolderWatch {
                 let _ = app.emit("library-changed", ());
             }
         })
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| {
+            note(Problem::LibraryWatch, Detail::None);
+            e.to_string()
+        })?;
         let mut n = 0;
         for f in folders {
             let p = Path::new(f);
-            if p.is_dir() && debouncer.watcher().watch(p, RecursiveMode::Recursive).is_ok() {
-                n += 1;
+            if !p.is_dir() {
+                continue;
+            }
+            match debouncer.watcher().watch(p, RecursiveMode::Recursive) {
+                Ok(()) => n += 1,
+                Err(_) => note(Problem::LibraryWatch, Detail::None),
             }
         }
         *current = Some(debouncer);

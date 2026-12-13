@@ -94,6 +94,10 @@ Windows may warn that the installer is unrecognised, because it isn't code-signe
 
 Kanade looks on GitHub for a new version every 12 hours (you can turn this off). An update only runs if it carries the 生活 Suite's own signature. **Settings → Updates** installs it in one click and restarts Kanade, keeping your pianos, songs, settings and progress.
 
+### When something goes wrong
+
+**Settings → Problems** lists what went wrong, where and when, with something to try. It never holds names of songs, files or folders, or anything you typed, and Kanade never sends it anywhere. You can copy it as a report, delete it or turn it off.
+
 ## Keyboard shortcuts
 
 | Key | Action |

@@ -3,6 +3,8 @@
 //! once it has been put back, so it never opens small and then jumps.
 
 use serde::{Deserialize, Serialize};
+use crate::problem_list::Problem;
+use crate::problems;
 use std::ffi::c_void;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -50,7 +52,9 @@ fn write<R: Runtime>(app: &AppHandle<R>, s: &Saved) {
         if let Some(dir) = f.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(f, serde_json::to_vec_pretty(s).unwrap_or_default());
+        if let Err(e) = std::fs::write(f, serde_json::to_vec_pretty(s).unwrap_or_default()) {
+            problems::note(Problem::SettingsSave, &e);
+        }
     }
 }
 
@@ -91,6 +95,11 @@ type SubclassProc = unsafe extern "system" fn(*mut c_void, u32, usize, isize, us
 fn keep_title_bar(hwnd: *mut c_void) {
     unsafe extern "system" fn after(hwnd: *mut c_void, msg: u32, w: usize, l: isize, _: usize, _: usize) -> isize {
         const WM_SETTINGCHANGE: u32 = 0x1a;
+        const WM_ENDSESSION: u32 = 0x16;
+        // Windows is signing out or shutting down, and ends Kanade without its usual way out.
+        if msg == WM_ENDSESSION && w != 0 {
+            problems::finish();
+        }
         let done = DefSubclassProc(hwnd, msg, w, l);
         if msg == WM_SETTINGCHANGE {
             paint_title_bar(hwnd);

@@ -4,13 +4,19 @@ import "./fonts";
 import "./ds"; // design system: sets window.React, then loads the component bundle
 import "./app.css";
 import App from "./App";
+import { noteBroken, watchPage } from "./problems";
 import { resetStored } from "./store";
+
+watchPage();
 
 /** If the app breaks, a way out instead of a blank window. Plain markup: the design system may be what broke. */
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
   static getDerivedStateFromError(error: Error) {
     return { error };
+  }
+  componentDidCatch(error: Error) {
+    noteBroken(error);
   }
   render() {
     const { error } = this.state;

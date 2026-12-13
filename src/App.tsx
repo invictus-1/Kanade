@@ -334,11 +334,12 @@ export default function App() {
           return next;
         });
       }
+      if (s.crashed) toast({ tone: "info", title: "Kanade didn't close properly last time", message: "What Kanade knows about it is in Settings.", action: "Show me", onAction: () => openSettingsRef.current("problems") }, 12000);
       if (s.open) void openRef.current(s.open);
       else if (s.settings) openSettingsRef.current();
     }).catch(() => {});
     return engine.on("open-settings", () => openSettingsRef.current());
-  }, []);
+  }, [toast]);
 
   // Drop a MIDI file anywhere on the window. Listened for once: the listener is added
   // asynchronously, so it is removed through its promise, even if that hasn't settled yet.

@@ -1,6 +1,8 @@
 //! The song library: finds MIDI files under the user's folders, reads their
 //! details in parallel, and caches them on disk so later launches are instant.
 
+use crate::problem_list::Problem;
+use crate::problems::{note, Detail};
 use kanade_engine::{midi, Hand};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -149,7 +151,8 @@ impl Cache {
         let c = CacheFile { songs: self.songs.values().cloned().collect(), failed: self.failed.values().cloned().collect() };
         let Ok(text) = serde_json::to_string(&c) else { return };
         let tmp = f.with_extension("json.tmp");
-        if std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, f)).is_err() {
+        if let Err(e) = std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, f)) {
+            note(Problem::LibrarySave, &e);
             let _ = std::fs::remove_file(&tmp);
         }
     }
@@ -305,6 +308,10 @@ pub fn scan(folders: &[String], cache: &mut Cache, force: bool) -> Library {
             .collect();
         handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
+    let unread = results.iter().filter(|(_, r)| r.is_err()).count();
+    if unread > 0 {
+        note(Problem::LibraryRead, Detail::Files(unread as u32));
+    }
     for (i, r) in results {
         let (file, _, key, size, modified) = &todo[i];
         match r {

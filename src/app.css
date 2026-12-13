@@ -287,6 +287,13 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .set-inline { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; transition: opacity var(--dur-smooth); }
 .set-inline.is-off { opacity: 0.4; pointer-events: none; }
 .set-preview { border-radius: var(--radius-sm); overflow: hidden; border: 1px solid var(--line); max-width: 640px; }
+.problems { display: flex; flex-direction: column; gap: var(--space-2); max-width: 620px; margin: 0; padding: 0; list-style: none; }
+.problem { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+.problem p { margin: 0; }
+.problem-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); }
+.problem-place { font-weight: 700; }
+.problem-code { font-size: 11px; line-height: 16px; }
+.problem-report { box-sizing: border-box; max-width: 620px; max-height: 260px; margin: 0; padding: 12px 14px; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-sunken); font: 12px/18px var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .shortcuts { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px var(--space-5); margin: 0; }
 .shortcuts div { display: flex; align-items: center; gap: var(--space-3); }
 .shortcuts dt { min-width: 76px; }
