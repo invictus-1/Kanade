@@ -32,8 +32,9 @@ use std::time::Duration;
 
 const KEEP: usize = 200;
 const DAYS: i64 = 30;
-/// New entries one run may add, so that a problem that keeps changing can't push out all the others.
-const NEW_PER_RUN: usize = 60;
+/// New entries one run may add in a day, so that a problem that keeps changing can't push out all the
+/// others. Crashes always get in.
+const NEW_PER_DAY: usize = 60;
 /// Far more than 200 entries need. A bigger file isn't ours.
 const MAX_FILE: u64 = 256 << 10;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -259,7 +260,9 @@ struct Log {
     dir: PathBuf,
     on: bool,
     list: Vec<Entry>,
+    /// New entries of this run on `day`.
     added: usize,
+    day: i64,
     /// The list holds something the file doesn't yet.
     unsaved: bool,
     /// There is a file that couldn't be read, so `on` is a guess.
@@ -273,7 +276,7 @@ fn gone(r: io::Result<()>) -> bool {
 
 impl Log {
     fn load(dir: &Path) -> Log {
-        let mut log = Log { dir: dir.to_path_buf(), on: true, list: Vec::new(), added: 0, unsaved: false, unread: false };
+        let mut log = Log { dir: dir.to_path_buf(), on: true, list: Vec::new(), added: 0, day: 0, unsaved: false, unread: false };
         if !log.ours() {
             log.on = false;
             return log;
@@ -428,7 +431,10 @@ impl Log {
             }
             return;
         }
-        if self.added >= NEW_PER_RUN {
+        if self.day != now.day() {
+            (self.day, self.added) = (now.day(), 0);
+        }
+        if self.added >= NEW_PER_DAY && !matches!(problem, Problem::Crash | Problem::ClosedUnexpectedly) {
             return;
         }
         self.added += 1;
@@ -459,7 +465,11 @@ impl Log {
             if self.on && self.unsaved {
                 self.save();
             }
-            let _ = fs::remove_file(self.marker());
+            let marker = self.marker();
+            // Another program may have it open so that it can't go. Then it says so instead, if it's ours.
+            if !gone(fs::remove_file(&marker)) && fs::read_to_string(&marker).is_ok_and(|s| s.trim().parse::<u64>().is_ok()) {
+                let _ = fs::write(&marker, "closed");
+            }
         }
     }
 }

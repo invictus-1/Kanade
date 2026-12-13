@@ -19,7 +19,7 @@ fn entry(problem: Problem, detail: Detail, when: When) -> Entry {
     Entry { when, version: "1.2.3".into(), problem, detail, spot: spot(FILES[0], 12), times: 1, run: 0 }
 }
 fn empty(dir: &Path) -> Log {
-    Log { dir: dir.into(), on: true, list: Vec::new(), added: 0, unsaved: false, unread: false }
+    Log { dir: dir.into(), on: true, list: Vec::new(), added: 0, day: 0, unsaved: false, unread: false }
 }
 
 #[test]
@@ -134,7 +134,7 @@ fn it_stays_small_and_forgets() {
     for n in 0..1000 {
         l.add(Problem::Page, Detail::Page(1, n), spot(FILES[0], 2), at(10, 11));
     }
-    assert_eq!(l.list.len(), NEW_PER_RUN);
+    assert_eq!(l.list.len(), NEW_PER_DAY);
     assert_eq!(l.list[0].problem, Problem::Crash);
     // Over many runs: never more than 200.
     for run in 0..10 {
@@ -293,6 +293,54 @@ fn what_goes_leaves_the_disk() {
     assert_eq!(Log::load(&dir).list.len(), 1);
     let text = fs::read_to_string(dir.join("problems.txt")).unwrap();
     assert!(!text.contains("2024-") && !text.contains(SECRETS[2]), "{text}");
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An app that stays open for months: every day counts anew, and a crash always gets in.
+#[test]
+fn it_never_stops_listening() {
+    let dir = folder();
+    let mut l = empty(&dir);
+    for n in 0..120 {
+        // 120 days from 2 January 2026.
+        let (mut m, mut d) = (1, 2 + n);
+        for len in [31, 28, 31, 30, 31] {
+            if d > len {
+                (m, d) = (m + 1, d - len);
+            } else {
+                break;
+            }
+        }
+        let day = When { date: (2026, m, d), time: (9, 0) };
+        l.add(Problem::ALL[2], Detail::None, spot(FILES[0], 1), day);
+        l.add(Problem::ALL[2], Detail::None, spot(FILES[0], 2), day);
+        assert!(l.list.iter().filter(|e| e.when == day).count() == 2, "day {n}");
+    }
+    let day = When { date: (2026, 5, 2), time: (9, 0) };
+    for n in 0..500 {
+        l.add(Problem::ALL[2], Detail::None, spot(FILES[0], 10 + n), day);
+    }
+    assert_eq!(l.added, NEW_PER_DAY);
+    for p in [Problem::Crash, Problem::ClosedUnexpectedly] {
+        l.add(p, Detail::None, spot(FILES[0], 5), day);
+        assert_eq!(l.list.last().unwrap().problem, p);
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Another program holds `open.txt` just as the app closes: that is no crash.
+#[cfg(windows)]
+#[test]
+fn a_held_sign_is_no_crash() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = folder();
+    assert!(!empty(&dir).opened());
+    let busy = fs::OpenOptions::new().read(true).share_mode(1 | 2).open(dir.join("open.txt")).unwrap();
+    empty(&dir).closed();
+    assert!(dir.join("open.txt").exists(), "it was really held");
+    drop(busy);
+    assert!(!empty(&dir).opened());
+    assert!(empty(&dir).opened(), "and the next one is noticed again");
     fs::remove_dir_all(&dir).unwrap();
 }
 
