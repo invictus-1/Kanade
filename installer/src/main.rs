@@ -560,11 +560,39 @@ fn is_our_shortcut(app: &AppHandle, lnk: &Path) -> bool {
         && lnk.parent().is_some_and(|parent| folders.iter().flatten().any(|f| key(f) == key(parent)))
 }
 
+/// Whether every folder from `dir` down to the file is a real one. Anyone can put a link in Kanade's
+/// folder, so with an administrator's rights nothing behind one is removed.
+fn no_links(dir: &Path, file: &Path) -> bool {
+    file.ancestors().skip(1).take_while(|d| d.starts_with(dir)).all(|d| fs::symlink_metadata(d).is_ok_and(|m| m.is_dir()))
+}
+
+/// Removes the list of problems from Kanade's data folder: its own three files and the folder, never
+/// whatever else is there. Run as administrator it doesn't go through a link, which anyone could have put
+/// there to lead it to a folder that isn't theirs. Without those rights a link is one the person made
+/// themself, to keep the folder on another drive.
+fn forget_problems(data: &Path, admin: bool) {
+    let dir = data.join("Problems");
+    if admin && !no_links(data, &dir.join("problems.txt")) {
+        return;
+    }
+    // Another program may be reading one of them, so this is tried for a moment.
+    for wait in [0, 250, 250, 500] {
+        std::thread::sleep(Duration::from_millis(wait));
+        for f in ["problems.txt", "problems.tmp", "open.txt"] {
+            let _ = fs::remove_file(dir.join(f));
+        }
+        if fs::remove_dir(&dir).is_ok() || !dir.exists() {
+            return;
+        }
+    }
+}
+
 fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), String> {
     let dir = uninstall_dir().ok_or("Kanade's install folder wasn't found.")?;
     check_not_running(&dir)?;
     let manifest = read_manifest(&dir).ok_or("Kanade's install record is missing, so nothing was removed.")?;
     let me = std::env::current_exe().ok();
+    let admin = unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() } != 0;
 
     emit(app, "finishing", 0, 2, "Shortcuts");
     if !setup.test {
@@ -584,6 +612,9 @@ fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), 
     let mut last = Instant::now() - Duration::from_secs(1);
     for (i, f) in manifest.files.iter().enumerate() {
         let Some(p) = payload::inside(&dir, f) else { continue };
+        if admin && !no_links(&dir, &p) {
+            continue;
+        }
         let _ = fs::remove_file(&p);
         let mut parent = p.parent();
         while let Some(d) = parent {
@@ -612,7 +643,7 @@ fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), 
     let _ = fs::remove_file(dir.join("first-run.test.json"));
     if !setup.test {
         // The list of problems is no setting worth keeping, and nothing would empty it any more.
-        let _ = fs::remove_dir_all(local_data(app).join(APP_ID).join("Problems"));
+        forget_problems(&local_data(app).join(APP_ID), admin);
     }
     if !keep_data && !setup.test {
         let _ = fs::remove_dir_all(local_data(app).join(APP_ID));
@@ -735,6 +766,50 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A link in place of Kanade's data folder, or of the list's own, leads somewhere else.
+    #[test]
+    fn removing_the_problems_never_empties_another_folder() {
+        let root = std::env::temp_dir().join(format!("kanade-links-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let (data, other) = (root.join("data"), root.join("other"));
+        let link = |at: &Path, to: &Path| assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(at).arg(to).output().unwrap().status.success());
+        let fill = |dir: &Path| {
+            fs::create_dir_all(dir.join("Problems")).unwrap();
+            for f in ["problems.txt", "open.txt"] {
+                fs::write(dir.join("Problems").join(f), "x").unwrap();
+            }
+        };
+        // As it is on every PC: the list goes, the settings stay.
+        fill(&data);
+        fs::write(data.join("settings.json"), "x").unwrap();
+        forget_problems(&data, true);
+        assert!(!data.join("Problems").exists() && data.join("settings.json").exists());
+        assert!(no_links(&data, &data.join("settings.json")));
+        fs::remove_dir_all(&data).unwrap();
+        // The data folder is a link: an administrator's rights aren't used behind it.
+        fill(&other);
+        fs::write(other.join("Problems/theirs.txt"), "x").unwrap();
+        link(&data, &other);
+        forget_problems(&data, true);
+        assert!(other.join("Problems/problems.txt").exists());
+        assert!(!no_links(&data, &data.join("a.txt")) && !no_links(&root, &data.join("Problems/a.txt")));
+        // The person's own rights: the list goes, and nothing else.
+        forget_problems(&data, false);
+        assert!(!other.join("Problems/problems.txt").exists() && other.join("Problems/theirs.txt").exists());
+        // Not keeping the settings takes the link away, not what it leads to.
+        fs::remove_dir_all(&data).unwrap();
+        assert!(fs::symlink_metadata(&data).is_err() && other.join("Problems/theirs.txt").exists());
+        // The list's own folder is a link.
+        fill(&other);
+        fs::create_dir_all(&data).unwrap();
+        link(&data.join("Problems"), &other.join("Problems"));
+        forget_problems(&data, true);
+        assert!(other.join("Problems/problems.txt").exists());
+        fs::remove_dir_all(&data).unwrap();
+        assert!(other.join("Problems/theirs.txt").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn an_update_keeps_the_pianos_of_an_offline_install() {
