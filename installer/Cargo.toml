@@ -13,6 +13,11 @@ path = "src/main.rs"
 name = "kanade-pack"
 path = "src/bin/kanade-pack.rs"
 
+[features]
+# The setup's test switches (KANADE_SETUP_SOURCE, _TEST, _REMOTE, _AUTO) in a release build. Debug builds
+# always read them; tools/make-installer.ps1 builds the published setup without this, so it ignores them.
+test-switches = []
+
 [build-dependencies]
 tauri-build = { version = "2.8.0", features = [] }
 

@@ -3,6 +3,7 @@
 //! The files to install are appended to this exe by `kanade-pack` (see payload.rs).
 //! For development, `KANADE_SETUP_SOURCE=<folder>` installs from a staging folder instead,
 //! and `KANADE_SETUP_TEST=1` copies files but leaves the registry and shortcuts alone.
+//! These test switches work in debug builds, or with `--features test-switches`; the published setup ignores them.
 //! The web installer carries the app only and downloads the pianos (see download.rs).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -67,13 +68,13 @@ impl Payload {
 
     /// `KANADE_SETUP_REMOTE=<pack.json>;<pack.json>` adds downloads to a test run.
     fn test_remote() -> Vec<payload::Remote> {
-        std::env::var("KANADE_SETUP_REMOTE")
+        test_switch("REMOTE")
             .map(|v| v.split(';').filter(|s| !s.is_empty()).filter_map(|f| serde_json::from_slice(&fs::read(f).ok()?).ok()).collect())
             .unwrap_or_default()
     }
 
     fn load() -> Option<Payload> {
-        if let Ok(dir) = std::env::var("KANADE_SETUP_SOURCE") {
+        if let Some(dir) = test_switch("SOURCE") {
             let root = PathBuf::from(dir);
             let mut items = Vec::new();
             walk(&root, &root, &mut items);
@@ -193,8 +194,8 @@ fn setup_info(app: AppHandle, state: State<Setup>) -> SetupInfo {
         _ => local_data(&app).join("Programs").join("Kanade"),
     };
     // Test runs can be pointed at a scratch folder.
-    let default_dir = match (state.test, std::env::var("KANADE_SETUP_AUTO")) {
-        (true, Ok(d)) if state.mode == Mode::Install && !d.is_empty() => PathBuf::from(d),
+    let default_dir = match (state.test, test_switch("AUTO")) {
+        (true, Some(d)) if state.mode == Mode::Install && !d.is_empty() => PathBuf::from(d),
         _ => default_dir,
     };
     let payload = state.payload.as_ref();
@@ -733,8 +734,20 @@ fn is_busy(state: State<Setup>) -> bool {
     state.busy.load(Ordering::SeqCst)
 }
 
+/// A test switch, `KANADE_SETUP_<name>`: read in debug builds and with the `test-switches` feature only.
+#[cfg(any(debug_assertions, feature = "test-switches"))]
+fn test_switch(name: &str) -> Option<String> {
+    std::env::var(format!("KANADE_SETUP_{name}")).ok()
+}
+
+/// The published setup has no test switches: whatever is set, it installs what it carries, into the real system.
+#[cfg(not(any(debug_assertions, feature = "test-switches")))]
+fn test_switch(_name: &str) -> Option<String> {
+    None
+}
+
 fn setup_test_auto() -> bool {
-    std::env::var("KANADE_SETUP_TEST").is_ok_and(|v| v == "1") && std::env::var("KANADE_SETUP_AUTO").is_ok()
+    test_switch("TEST").is_some_and(|v| v == "1") && test_switch("AUTO").is_some()
 }
 
 fn main() {
@@ -752,7 +765,7 @@ fn main() {
     let setup = Setup {
         mode: if uninstalling { Mode::Uninstall } else { Mode::Install },
         payload: if uninstalling { None } else { Payload::load() },
-        test: std::env::var("KANADE_SETUP_TEST").is_ok_and(|v| v == "1"),
+        test: test_switch("TEST").is_some_and(|v| v == "1"),
         quick: !uninstalling && std::env::args().any(|a| a.eq_ignore_ascii_case("--update")),
         busy: AtomicBool::new(false),
         cleanup: Mutex::new(None),
@@ -904,6 +917,18 @@ mod tests {
         let _ = fs::remove_dir(real.join("instruments"));
         assert!(all_there(&other));
         fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Only in a release build without the test-switches feature, as the published setup is built:
+    /// `cargo test --release -p kanade-setup --bin kanade-setup published`.
+    #[cfg(not(any(debug_assertions, feature = "test-switches")))]
+    #[test]
+    fn the_published_setup_ignores_the_test_switches() {
+        for name in ["SOURCE", "TEST", "REMOTE", "AUTO"] {
+            std::env::set_var(format!("KANADE_SETUP_{name}"), "1");
+            assert!(test_switch(name).is_none(), "{name}");
+        }
+        assert!(!setup_test_auto());
     }
 
     #[test]

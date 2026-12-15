@@ -39,7 +39,7 @@
   - Per user, no admin: `%LOCALAPPDATA%/Programs/Kanade`, HKCU uninstall entry, Start menu and desktop shortcuts, App Paths, `OpenWithProgids` for .mid/.midi/.kar (never takes over the default app).
   - The files ride on the end of the exe (`installer/src/payload.rs`); `kanade-pack` writes them. The installed copy without the payload becomes `Uninstall Kanade.exe`, which removes only the files listed in `kanade-install.json`, optionally keeps settings, and runs its own farewell animation.
   - Setup hands its choices to the app through `%LOCALAPPDATA%/app.kanade.player/first-run.json`, read once by the `startup` command; the same command passes a MIDI file Kanade was opened with.
-  - Testing without touching the system: `KANADE_SETUP_TEST=1` skips the registry and shortcuts; `KANADE_SETUP_SOURCE=<folder>` installs from a folder instead of a payload.
+  - Testing without touching the system: `KANADE_SETUP_TEST=1` skips the registry and shortcuts; `KANADE_SETUP_SOURCE=<folder>` installs from a folder instead of a payload. These switches (and `KANADE_SETUP_REMOTE`, `KANADE_SETUP_AUTO`) work only in debug builds or with `cargo build --release -p kanade-setup --features test-switches`; the published setup ignores them.
 
 ## Verified
 - Both pianos: pitch within ±5 cents through the middle, velocity response 29–35 dB, sustain pedal, no clipping.
