@@ -587,23 +587,34 @@ fn forget_problems(data: &Path, admin: bool) {
     }
 }
 
-fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), String> {
-    let dir = uninstall_dir().ok_or("Kanade's install folder wasn't found.")?;
-    check_not_running(&dir)?;
-    let manifest = read_manifest(&dir).ok_or("Kanade's install record is missing, so nothing was removed.")?;
-    let me = std::env::current_exe().ok();
-    let admin = unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() } != 0;
-
-    emit(app, "finishing", 0, 2, "Shortcuts");
-    if !setup.test {
-        for lnk in [&manifest.desktop, &manifest.start_menu].into_iter().flatten() {
-            if is_our_shortcut(app, lnk) {
-                let _ = fs::remove_file(lnk);
-            }
-        }
-        emit(app, "finishing", 1, 2, "Registry");
-        system::unregister();
+/// The install folder, or a folder in it on the way to one of Kanade's files, if it is a link to somewhere else.
+fn first_link(dir: &Path, manifest: &Manifest) -> Option<PathBuf> {
+    let is_link = |d: &Path| fs::symlink_metadata(d).is_ok_and(|m| m.file_type().is_symlink());
+    if is_link(dir) {
+        return Some(dir.to_path_buf());
     }
+    manifest
+        .files
+        .iter()
+        .filter_map(|f| payload::inside(dir, f))
+        .find_map(|p| p.ancestors().skip(1).take_while(|d| d.starts_with(dir)).find(|d| is_link(d)).map(Path::to_path_buf))
+}
+
+/// Takes Kanade off the system (`system`: the shortcuts and Windows' list of programs), then removes the
+/// files the installer put in `dir`, and only those. Run as administrator nothing behind a link is removed,
+/// which anyone could have put there to lead the uninstaller to a folder that isn't theirs. So if the install
+/// folder, or a folder in it, is a link, it stops before anything at all is gone: otherwise Kanade would leave
+/// Windows' list and its shortcuts but keep its program.
+fn remove_install(dir: &Path, manifest: &Manifest, admin: bool, system: impl FnOnce(), mut progress: impl FnMut(u64, u64, &str)) -> Result<(), String> {
+    if admin {
+        if let Some(link) = first_link(dir, manifest) {
+            return Err(format!(
+                "Nothing was removed: {} is a link to another folder, and with administrator rights the uninstaller never deletes anything behind a link. Start it again without administrator rights, or delete that folder yourself.",
+                link.display()
+            ));
+        }
+    }
+    system();
 
     // Only what the installer put there; anything the user added stays. A name that could
     // reach outside the install folder is skipped, whatever the record says.
@@ -611,8 +622,8 @@ fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), 
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut last = Instant::now() - Duration::from_secs(1);
     for (i, f) in manifest.files.iter().enumerate() {
-        let Some(p) = payload::inside(&dir, f) else { continue };
-        if admin && !no_links(&dir, &p) {
+        let Some(p) = payload::inside(dir, f) else { continue };
+        if admin && !no_links(dir, &p) {
             continue;
         }
         let _ = fs::remove_file(&p);
@@ -627,13 +638,13 @@ fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), 
             parent = d.parent();
         }
         if last.elapsed() >= Duration::from_millis(33) {
-            emit(app, "files", i as u64 + 1, total, f);
+            progress(i as u64 + 1, total, f);
             last = Instant::now();
             // Removing is near-instant; a short pause lets the farewell animation breathe.
             std::thread::sleep(Duration::from_millis(4));
         }
     }
-    emit(app, "files", total, total, "");
+    progress(total, total, "");
     // Deepest first, so parents are empty by the time they're reached.
     dirs.sort_by_key(|d| std::cmp::Reverse(d.components().count()));
     for d in &dirs {
@@ -641,6 +652,29 @@ fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), 
     }
     let _ = fs::remove_file(dir.join(MANIFEST));
     let _ = fs::remove_file(dir.join("first-run.test.json"));
+    Ok(())
+}
+
+fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), String> {
+    let dir = uninstall_dir().ok_or("Kanade's install folder wasn't found.")?;
+    check_not_running(&dir)?;
+    let manifest = read_manifest(&dir).ok_or("Kanade's install record is missing, so nothing was removed.")?;
+    let me = std::env::current_exe().ok();
+    let admin = unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() } != 0;
+
+    let system = || {
+        emit(app, "finishing", 0, 2, "Shortcuts");
+        if !setup.test {
+            for lnk in [&manifest.desktop, &manifest.start_menu].into_iter().flatten() {
+                if is_our_shortcut(app, lnk) {
+                    let _ = fs::remove_file(lnk);
+                }
+            }
+            emit(app, "finishing", 1, 2, "Registry");
+            system::unregister();
+        }
+    };
+    remove_install(&dir, &manifest, admin, system, |done, total, f| emit(app, "files", done, total, f))?;
     if !setup.test {
         // The list of problems is no setting worth keeping, and nothing would empty it any more.
         forget_problems(&local_data(app).join(APP_ID), admin);
@@ -808,6 +842,67 @@ mod tests {
         assert!(other.join("Problems/problems.txt").exists());
         fs::remove_dir_all(&data).unwrap();
         assert!(other.join("Problems/theirs.txt").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Run as administrator with a link for the install folder (or a folder in it), the uninstaller used to take
+    /// Kanade off Windows' list and its shortcuts, skip every file behind the link, and report success.
+    #[test]
+    fn as_administrator_a_linked_install_folder_stops_before_anything_is_removed() {
+        let root = std::env::temp_dir().join(format!("kanade-uninstall-link-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let link = |at: &Path, to: &Path| assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(at).arg(to).output().unwrap().status.success());
+        let files = ["kanade.exe", "instruments/one/x.sfz"];
+        let fill = |dir: &Path| {
+            fs::create_dir_all(dir.join("instruments/one")).unwrap();
+            for f in files {
+                fs::write(dir.join(f), "x").unwrap();
+            }
+            fs::write(dir.join(MANIFEST), "{}").unwrap();
+        };
+        let manifest = Manifest { version: "0.4.0".into(), files: files.map(String::from).to_vec(), ..Default::default() };
+        let all_there = |dir: &Path| files.iter().all(|f| dir.join(f).is_file()) && dir.join(MANIFEST).is_file();
+        let uninstall = |dir: &Path, admin: bool| {
+            let mut system_touched = false;
+            let result = remove_install(dir, &manifest, admin, || system_touched = true, |_, _, _| {});
+            (result, system_touched)
+        };
+
+        // The install folder is a link (a junction) to another folder.
+        let (other, dir) = (root.join("other"), root.join("Kanade"));
+        fill(&other);
+        link(&dir, &other);
+        let (result, system_touched) = uninstall(&dir, true);
+        assert!(result.as_ref().is_err_and(|e| e.starts_with("Nothing was removed")), "{result:?}");
+        assert!(!system_touched, "the shortcuts and the registry entry must stay");
+        assert!(all_there(&other));
+
+        // A folder inside it is a link.
+        let (pianos, real) = (root.join("pianos"), root.join("real"));
+        fill(&pianos);
+        fill(&real);
+        fs::remove_dir_all(real.join("instruments")).unwrap();
+        link(&real.join("instruments"), &pianos.join("instruments"));
+        let (result, system_touched) = uninstall(&real, true);
+        assert!(result.is_err() && !system_touched);
+        assert!(all_there(&real) && all_there(&pianos));
+
+        // Without administrator rights a link is the person's own: everything goes as before.
+        let (result, system_touched) = uninstall(&real, false);
+        assert!(result.is_ok() && system_touched);
+        assert!(!real.join("kanade.exe").exists() && !real.join(MANIFEST).exists());
+
+        // An ordinary install, as administrator: removed completely.
+        let plain = root.join("plain");
+        fill(&plain);
+        let (result, system_touched) = uninstall(&plain, true);
+        assert!(result.is_ok() && system_touched);
+        assert!(!plain.join("kanade.exe").exists() && !plain.join("instruments").exists() && !plain.join(MANIFEST).exists());
+
+        // Taking the links away leaves what they led to.
+        fs::remove_dir(&dir).unwrap();
+        let _ = fs::remove_dir(real.join("instruments"));
+        assert!(all_there(&other));
         fs::remove_dir_all(&root).unwrap();
     }
 
