@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 292" width="1280" height="292" role="img" aria-label="Kanade. Learn piano with falling notes.">
+<defs>
+<radialGradient id="stage" cx=".75" cy=".8" r=".8"><stop stop-color="#392b17"/><stop offset=".54" stop-color="#171310"/><stop offset="1" stop-color="#0e0c0b"/></radialGradient>
+<linearGradient id="gold" x2=".3" y2="1"><stop stop-color="#fff0bd"/><stop offset="1" stop-color="#cea04a"/></linearGradient>
+<linearGradient id="blue" x2="0" y2="1"><stop stop-color="#465774"/><stop offset="1" stop-color="#a8c5e9"/></linearGradient>
+</defs>
+<path fill="url(#stage)" d="M0 0H1280V292H0Z"/>
+<text x="63" y="154" font-family="Yu Mincho, serif" font-size="99" fill="url(#gold)">奏</text>
+<text x="198" y="152" font-family="Georgia, serif" font-size="104" letter-spacing="-4" fill="#fff9ef">Kanade</text>
+<text x="72" y="218" font-family="Segoe UI, sans-serif" font-size="28" letter-spacing=".7" fill="#ebddcc">Learn piano with falling notes</text>
+<g transform="translate(602 0)">
+<rect x="0" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="32" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="64" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="96" y="199" width="30" height="107" rx="3" fill="url(#blue)"/>
+<rect x="128" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="160" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="192" y="199" width="30" height="107" rx="3" fill="url(#blue)"/>
+<rect x="224" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="256" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="288" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="320" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="352" y="199" width="30" height="107" rx="3" fill="url(#gold)"/>
+<rect x="384" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="416" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="448" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="480" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="512" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="544" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="576" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="608" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="640" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="672" y="199" width="30" height="107" rx="3" fill="#f6efe5"/>
+<rect x="20" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+<rect x="52" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+
+<rect x="116" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+<rect x="148" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+<rect x="180" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+
+<rect x="244" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+<rect x="276" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+
+<rect x="340" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+<rect x="372" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+<rect x="404" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+
+<rect x="468" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+<rect x="500" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+
+<rect x="564" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+<rect x="596" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+<rect x="628" y="199" width="22" height="62" rx="3" fill="#151316" stroke="#413634"/>
+
+<rect x="98" y="124" width="26" height="74" rx="5" fill="url(#blue)"/>
+<rect x="98" y="-10" width="26" height="120" rx="5" fill="url(#blue)"/>
+<rect x="194" y="65" width="26" height="133" rx="5" fill="url(#blue)"/>
+<rect x="162" y="-17" width="26" height="70" rx="5" fill="url(#blue)"/>
+<rect x="354" y="175" width="26" height="23" rx="5" fill="url(#gold)"/>
+<rect x="386" y="143" width="26" height="23" rx="5" fill="url(#gold)"/>
+<rect x="450" y="111" width="26" height="23" rx="5" fill="url(#gold)"/>
+<rect x="514" y="79" width="26" height="23" rx="5" fill="url(#gold)"/>
+<rect x="450" y="47" width="26" height="23" rx="5" fill="url(#gold)"/>
+<rect x="386" y="15" width="26" height="23" rx="5" fill="url(#gold)"/>
+<rect x="354" y="-17" width="26" height="23" rx="5" fill="url(#gold)"/>
+<path d="M0 198H678" stroke="#f1ca7b" stroke-width="3"/></g>
+</svg>

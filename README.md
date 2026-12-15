@@ -1,9 +1,13 @@
+![Kanade, learn piano with falling notes](docs/banner.svg)
+
 <h1 align="center">奏 Kanade</h1>
 
 <p align="center">
   <b>A free Synthesia alternative for Windows.</b><br>
   Learn piano with falling notes, play along on your MIDI keyboard, and hear every song on a real concert grand.
 </p>
+
+[Install Kanade](#install-in-a-minute) · [Build from source](#build-from-source)
 
 <p align="center">
   <a href="https://github.com/invictus-1/kanade/releases/latest"><img alt="Download for Windows" src="https://img.shields.io/github/v/release/invictus-1/kanade?label=Download%20for%20Windows&style=for-the-badge&color=d8b45c&labelColor=1a1408"></a>
@@ -142,7 +146,7 @@ Kanade is one of the apps in the 生活 Suite. [**Seikatsu**](https://github.com
 
 ## Build from source
 
-You need Rust, Node.js, Visual Studio 2022 (C++ workload), CMake, and the pianos in `instruments/` (see `NEXT-STEPS.md`).
+You need Rust, Node.js, Visual Studio 2022 (C++ workload), CMake, and the pianos in `instruments/`. Build sfizz first using the commands in [engine/build.rs](engine/build.rs). See [the development notes](NEXT-STEPS.md) for the folder layout.
 
 ```powershell
 npm install
