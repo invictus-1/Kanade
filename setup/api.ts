@@ -105,7 +105,7 @@ function simulate(kind: "install" | "uninstall") {
 const preview: Api = {
   info: async () => ({
     mode: params.get("mode") === "uninstall" ? "uninstall" : "install",
-    version: "0.3.0",
+    version: __APP_VERSION__,
     hasPayload: true,
     test: false,
     quick: params.has("quick"),
