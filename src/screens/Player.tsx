@@ -457,6 +457,11 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
   const keyH = Math.round(Math.min(150, Math.max(96, stageH * 0.2)));
   const laneH = Math.max(120, stageH - keyH);
   const windowSec = visibleSongSeconds(settings.window, speed);
+  // The count sits in its own margin left of the lanes, so it never covers a falling note. The margin stays
+  // whenever the count-in is switched on, so the lanes don't jump sideways when the tempo crosses 50 %.
+  const countOn = settings.silentCount;
+  const cueOn = countOn && speed <= 0.5;
+  const counter = useRef<HTMLSpanElement>(null);
   const current = piano.instruments.find((i) => i.id === (piano.ready ?? piano.selected));
   const d = song.difficulty;
   const hardPct = (d.hardestAt / song.duration) * 100;
@@ -496,11 +501,12 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
         </div>
       </header>
 
-      <main className="stage" ref={stageRef}>
+      <main className={"stage" + (countOn ? " has-count" : "")} ref={stageRef}>
+        {active && cueOn && playing ? <span ref={counter} className="silent-count" style={{ bottom: keyH + 12 }} aria-hidden="true" /> : null}
         <HighwayFrame waiting={lv.waiting}>
           <Highway notes={song.notes} getNow={getNow} from={from} to={to} windowSec={windowSec} height={laneH} labels={settings.labels} labelScale={settings.noteSize / 100} names={names} scrub={scrub} />
           <KeyboardStage
-            active={active} count={settings.silentCount && playing && speed <= 0.5} notes={song.notes} ends={ends} from={from} to={to} keyMap={keyMap} height={keyH} getNow={getNow} practising={practising} takes={takes} speed={speed} lv={lv}
+            active={active} counter={counter} notes={song.notes} ends={ends} from={from} to={to} keyMap={keyMap} height={keyH} getNow={getNow} practising={practising} takes={takes} speed={speed} lv={lv}
             effect={settings.effects ? settings.effect : "off"} intensity={settings.intensity} labels={settings.labels} scale={settings.noteSize / 100} names={names} press={press} release={release}
           />
         </HighwayFrame>
@@ -563,12 +569,11 @@ function HighwayFrame({ waiting, children }: { waiting: Live<boolean>; children:
  * The keyboard under the notes: keys the song presses, hints for the player's next chord and
  * keys the player holds. Worked out every frame, but redrawn only when they change.
  */
-const KeyboardStage = memo(function KeyboardStage({ active, count, notes, ends, from, to, keyMap, height, getNow, practising, takes, speed, lv, effect, intensity, labels, scale, names, press, release }: {
-  active: boolean; count: boolean; notes: SongNote[]; ends: Float64Array; from: number; to: number; keyMap: Record<number, KeyBox>; height: number; getNow: () => number;
+const KeyboardStage = memo(function KeyboardStage({ active, counter, notes, ends, from, to, keyMap, height, getNow, practising, takes, speed, lv, effect, intensity, labels, scale, names, press, release }: {
+  active: boolean; counter: React.RefObject<HTMLSpanElement>; notes: SongNote[]; ends: Float64Array; from: number; to: number; keyMap: Record<number, KeyBox>; height: number; getNow: () => number;
   practising: boolean; takes: (h: 0 | 1) => boolean; speed: number; lv: PlayerLive; effect: KeyEffect | "off"; intensity: Intensity; labels: boolean; scale: number; names: NameOptions;
   press: (k: number, vel: number) => void; release: (k: number) => void;
 }) {
-  const counter = useRef<HTMLSpanElement>(null);
   const userKeys = useLive(lv.userKeys);
   const missKeys = useLive(lv.missKeys);
   // In practice the player's own notes show as hints, not as keys the song presses.
@@ -581,9 +586,10 @@ const KeyboardStage = memo(function KeyboardStage({ active, count, notes, ends, 
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const t = getNow();
-      if (counter.current) {
+      const cue = counter.current;
+      if (cue) {
         const digit = !lv.waiting.get() && notes.length ? countIn(notes[0].s, t, speed) : "";
-        if (counter.current.textContent !== digit) counter.current.textContent = digit;
+        if (cue.textContent !== digit) cue.textContent = digit;
       }
       const keys = soundingKeys(notes, ends, t, practising ? takes : undefined);
       const ks = sig(keys);
@@ -594,7 +600,7 @@ const KeyboardStage = memo(function KeyboardStage({ active, count, notes, ends, 
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [active, notes, ends, practising, takes, speed, getNow, lv]);
+  }, [active, counter, notes, ends, practising, takes, speed, getNow, lv]);
   const pressed = useMemo(() => ({ ...songKeys, ...userKeys, ...missKeys }), [songKeys, userKeys, missKeys]);
 
   const mouseKey = useRef<number | null>(null);
@@ -621,7 +627,6 @@ const KeyboardStage = memo(function KeyboardStage({ active, count, notes, ends, 
 
   return (
     <div className="keys" onPointerDown={onPointer} onPointerMove={onPointer} onPointerUp={onPointer} onPointerCancel={onPointer}>
-      {active && count ? <span ref={counter} className="silent-count" aria-hidden="true" /> : null}
       <Keyboard low={from} high={to} pressed={pressed} hints={hints} height={height} effect={effect} intensity={intensity} labels={labels ? "none" : "c"} label="Piano keyboard" />
       {labels ? <KeyNames map={keyMap} from={from} to={to} height={height} scale={scale} names={names} pressed={pressed} /> : null}
     </div>
