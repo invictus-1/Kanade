@@ -39,6 +39,27 @@ fn is_newer_setup(name: &str) -> bool {
     v.and_then(version).is_some_and(|v| Some(v) > version(env!("CARGO_PKG_VERSION")))
 }
 
+fn stable_tag(tag: &str) -> Option<&str> {
+    let v = tag.strip_prefix(['v', 'V']).unwrap_or(tag);
+    (v.split('.').count() == 3 && v.split('.').all(|s| {
+        s.bytes().all(|b| b.is_ascii_digit()) && s.parse::<u32>().is_ok()
+    })).then_some(v)
+}
+
+fn signed_release(name: &str, expected: &str) -> bool {
+    stable_tag(expected) == Some(expected) && name == format!("Kanade.Setup.{expected}.exe") && is_newer_setup(name)
+}
+
+#[test]
+fn match_the_signed_release() {
+    assert_eq!(stable_tag("v10.2.33"), Some("10.2.33"));
+    for bad in ["", "v1.0", "1.0.1/other", "1.2.3.4", "1..2", "v1.2.3+other"] {
+        assert_eq!(stable_tag(bad), None);
+    }
+    assert!(signed_release("Kanade.Setup.99.0.1.exe", "99.0.1"));
+    assert!(!signed_release("Kanade.Setup.99.0.1.exe", "99.0.2"));
+}
+
 /// True when `url` starts with `prefix`, ignoring case: GitHub owner and repository names are
 /// case-insensitive, and its download links follow the repository's current spelling.
 fn starts_with_ci(url: &str, prefix: &str) -> bool {
@@ -137,12 +158,13 @@ fn latest() -> Result<(UpdateInfo, Option<Asset>), String> {
     let r: Value = serde_json::from_str(&body).map_err(|e| unclear(e.to_string()))?;
     let s = |k: &str| r[k].as_str().unwrap_or_default().to_string();
     let tag = s("tag_name");
+    let number = stable_tag(&tag).ok_or_else(|| unclear("Unexpected release version.".to_owned()))?;
     let current = env!("CARGO_PKG_VERSION").to_string();
     let newer = matches!((version(&tag), version(&current)), (Some(a), Some(b)) if a > b);
     let asset = web_installer(&r);
     let info = UpdateInfo {
         current,
-        latest: tag.trim_start_matches(['v', 'V']).to_string(),
+        latest: number.to_owned(),
         newer,
         title: s("name"),
         notes: s("body"),
@@ -269,7 +291,7 @@ async fn download_and_run(app: AppHandle) -> Result<(), String> {
             note(Problem::UpdateSave, &e);
             format!("Couldn't read the update: {e}")
         })?;
-        if !signed_name(&data, &signature(&asset)?).is_some_and(|name| is_newer_setup(&name)) {
+        if !signed_name(&data, &signature(&asset)?).is_some_and(|name| signed_release(&name, &info.latest)) {
             let _ = fs::remove_file(&exe);
             note(Problem::UpdateUnsafe, Detail::None);
             return Err("The update's signature doesn't match, so it wasn't run.".to_string());
