@@ -50,6 +50,7 @@
 - Difficulty anchors: Bach's C major Prelude and River Flows in You come out Easy; Moonlight Sonata's 3rd movement and Erlkönig come out Virtuoso. The library spreads 40 / 82 / 144 / 112 / 100 across the five levels.
 
 ## Next ideas
+- Silent count-in on a loop: it counts only before the song's first note, so a loop that starts later gets no count when it starts again (round 2 check, 2026-12-16).
 - Difficulty: calibrate against published grades (Henle, ABRSM); tell left and right hands apart in single-track files with a fingering model.
 - Piano realism settings: Accurate-Salamander's CC20–24 (sampled release, hammer, pedal noise, resonance).
 - Output settings: device picker, buffer size, WASAPI exclusive mode, ASIO.
