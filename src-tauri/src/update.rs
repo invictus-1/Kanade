@@ -9,9 +9,10 @@ use crate::problems::{note, Detail};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::fs::{self, File};
-use std::io::{Read, Write};
-use std::path::PathBuf;
+#[cfg(test)]
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -195,14 +196,15 @@ fn signature(asset: &Asset) -> Result<String, String> {
         })
 }
 
-fn download(asset: &Asset, to: &PathBuf, mut progress: impl FnMut(u64, u64)) -> Result<(), String> {
+fn download(asset: &Asset, mut progress: impl FnMut(u64, u64)) -> Result<Vec<u8>, String> {
+    if !verifiable(asset) { return Err("The release has no usable size or checksum.".into()); }
     let resp = agent().get(&asset.url).call().map_err(|e| noted(Problem::UpdateDownload, e)).map_err(|e| match e {
         ureq::Error::Status(code, _) => format!("GitHub answered with an error ({code}) while downloading the update."),
         ureq::Error::Transport(_) => "The download was interrupted. Check the internet connection and try again.".to_string(),
     })?;
     let total = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(asset.size);
-    let part = to.with_extension("part");
-    let mut out = File::create(&part).map_err(unsaved)?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(asset.size as usize).map_err(|_| "Not enough memory for the update.")?;
     let mut body = resp.into_reader();
     let mut hash = Sha256::new();
     let mut buf = vec![0u8; 256 << 10];
@@ -215,29 +217,82 @@ fn download(asset: &Asset, to: &PathBuf, mut progress: impl FnMut(u64, u64)) -> 
         if n == 0 {
             break;
         }
-        hash.update(&buf[..n]);
-        out.write_all(&buf[..n]).map_err(unsaved)?;
         done += n as u64;
         if done > asset.size {
             break; // more than GitHub said: the check below refuses it
         }
+        hash.update(&buf[..n]);
+        out.extend_from_slice(&buf[..n]);
         if told.elapsed() > Duration::from_millis(80) {
             told = Instant::now();
             progress(done, total);
         }
     }
-    drop(out);
     let digest: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     // Both are required (see `verifiable`): an installer that can't be checked is never run.
     let damaged = asset.size == 0 || done != asset.size || asset.sha256.as_deref() != Some(digest.as_str());
     if damaged {
         note(Problem::UpdateDamaged, Detail::None);
-        let _ = fs::remove_file(&part);
         return Err("The update was damaged on the way, so it wasn't run. Try again.".into());
     }
     progress(done, done);
-    let _ = fs::remove_file(to);
-    fs::rename(&part, to).map_err(unsaved)
+    Ok(out)
+}
+
+// The staging directory is new for each attempt. Keep the directory and
+// the checked file open without delete sharing until CreateProcess returns.
+fn stage(parent: &Path, version: &str, data: &[u8]) -> std::io::Result<(PathBuf, std::fs::File, std::fs::File)> {
+    use std::fs::{self, OpenOptions};
+    use std::io::{Read, Write};
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    const OPEN_REPARSE_POINT: u32 = 0x00200000;
+    const BACKUP_SEMANTICS: u32 = 0x02000000;
+    let refused = || std::io::Error::from(std::io::ErrorKind::InvalidData);
+    if stable_tag(version) != Some(version) {
+        return Err(refused());
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let dir = parent.canonicalize()?.join(format!("kanade-update-{}-{stamp}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let folder = OpenOptions::new().access_mode(0).share_mode(3)
+        .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(&dir)?;
+    let meta = folder.metadata()?;
+    if !meta.is_dir() || meta.file_attributes() & 0x400 != 0 {
+        return Err(refused());
+    }
+    let exe = dir.join(format!("Kanade.Setup.{version}.exe"));
+    {
+        let mut out = OpenOptions::new().create_new(true).write(true).share_mode(0).open(&exe)?;
+        out.write_all(data)?;
+        out.sync_all()?;
+    }
+    let mut held = OpenOptions::new().read(true).share_mode(1).custom_flags(OPEN_REPARSE_POINT).open(&exe)?;
+    let meta = held.metadata()?;
+    if !meta.is_file() || meta.file_attributes() & 0x400 != 0 || meta.len() != data.len() as u64 {
+        return Err(refused());
+    }
+    let mut buf = vec![0u8; 64 << 10];
+    for part in data.chunks(buf.len()) {
+        held.read_exact(&mut buf[..part.len()])?;
+        if &buf[..part.len()] != part {
+            return Err(refused());
+        }
+    }
+    Ok((exe, folder, held))
+}
+
+#[test]
+fn staged_bytes_stay_locked_and_distinct() {
+    use std::fs::{self, OpenOptions};
+    let root = std::env::temp_dir();
+    let name = "99.0.0";
+    assert!(stage(&root, "not-a-setup", b"sample").is_err());
+    let (one, _dir, _held) = stage(&root, name, b"sample one").unwrap();
+    let (two, _other_dir, _other) = stage(&root, name, b"sample two").unwrap();
+    assert_ne!(one, two);
+    assert_eq!(fs::read(&one).unwrap(), b"sample one");
+    assert_eq!(fs::read(&two).unwrap(), b"sample two");
+    assert_eq!(OpenOptions::new().write(true).open(&one).unwrap_err().raw_os_error(), Some(32));
 }
 
 /// Whether GitHub gave a size and a well-formed SHA-256 for the installer: without both
@@ -275,27 +330,15 @@ async fn download_and_run(app: AppHandle) -> Result<(), String> {
             note(Problem::UpdateUnsafe, Detail::None);
             return Err("GitHub didn't give a checksum for this release's installer, so Kanade can't check it and won't run it. Download the update from the release page instead.".to_string());
         }
-        let dir = std::env::temp_dir().join("Kanade update");
-        fs::create_dir_all(&dir).map_err(unsaved)?;
-        let exe = dir.join(format!("Kanade Setup {}.exe", info.latest));
-        // Installers left from earlier updates.
-        for old in fs::read_dir(&dir).into_iter().flatten().flatten() {
-            if old.path() != exe {
-                let _ = fs::remove_file(old.path());
-            }
-        }
-        download(&asset, &exe, |done, total| {
+        let data = download(&asset, |done, total| {
             let _ = handle.emit("update-progress", Progress { done, total });
         })?;
-        let data = fs::read(&exe).map_err(|e| {
-            note(Problem::UpdateSave, &e);
-            format!("Couldn't read the update: {e}")
-        })?;
         if !signed_name(&data, &signature(&asset)?).is_some_and(|name| signed_release(&name, &info.latest)) {
-            let _ = fs::remove_file(&exe);
             note(Problem::UpdateUnsafe, Detail::None);
             return Err("The update's signature doesn't match, so it wasn't run.".to_string());
         }
+        let (exe, _folder, _held) = stage(&std::env::temp_dir(), &info.latest, &data).map_err(unsaved)?;
+        let dir = exe.parent().ok_or("Missing update folder.")?;
         std::process::Command::new(&exe).arg("--update").current_dir(&dir).spawn().map_err(|e| {
             note(Problem::UpdateStart, &e);
             format!("Couldn't start the installer: {e}")
@@ -395,17 +438,11 @@ mod tests {
         println!("latest {} (this is {}), newer: {}, {} bytes, {}", info.latest, info.current, info.newer, asset.size, asset.url);
 
         // Download it the way "Update now" does, checked against GitHub's SHA-256.
-        let dir = std::env::temp_dir().join(format!("kanade-update-test-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("setup.exe");
         let mut calls = 0;
-        download(&asset, &exe, |_, _| calls += 1).expect("download");
-        assert_eq!(fs::metadata(&exe).unwrap().len(), asset.size);
+        let bytes = download(&asset, |_, _| calls += 1).expect("download");
+        assert_eq!(bytes.len() as u64, asset.size);
         assert!(calls > 0);
-        // A wrong checksum is refused and leaves nothing behind.
         let bad = Asset { sha256: Some("0".repeat(64)), ..asset };
-        assert!(download(&bad, &dir.join("bad.exe"), |_, _| {}).is_err());
-        assert!(!dir.join("bad.exe").exists() && !dir.join("bad.part").exists());
-        let _ = fs::remove_dir_all(&dir);
+        assert!(download(&bad, |_, _| {}).is_err());
     }
 }
