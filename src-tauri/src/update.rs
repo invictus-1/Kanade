@@ -252,7 +252,9 @@ fn stage(parent: &Path, version: &str, data: &[u8]) -> std::io::Result<(PathBuf,
         return Err(refused());
     }
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
-    let dir = parent.canonicalize()?.join(format!("kanade-update-{}-{stamp}", std::process::id()));
+    let parent = parent.canonicalize()?;
+    clear_old_updates(&parent);
+    let dir = parent.join(format!("kanade-update-{}-{stamp}", std::process::id()));
     fs::create_dir(&dir)?;
     let folder = OpenOptions::new().access_mode(0).share_mode(3)
         .custom_flags(OPEN_REPARSE_POINT | BACKUP_SEMANTICS).open(&dir)?;
@@ -279,6 +281,65 @@ fn stage(parent: &Path, version: &str, data: &[u8]) -> std::io::Result<(PathBuf,
         }
     }
     Ok((exe, folder, held))
+}
+
+/// Removes the folders earlier updates left in `parent`: `kanade-update-<process>-<time>`, real folders (not links)
+/// that hold only the setup they were made for. A setup that is still running keeps its folder.
+fn clear_old_updates(parent: &Path) {
+    use std::fs;
+    use std::os::windows::fs::MetadataExt;
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let Ok(entries) = fs::read_dir(parent) else { return };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let ours = name.strip_prefix("kanade-update-").and_then(|r| r.split_once('-')).is_some_and(|(a, b)| number(a) && number(b));
+        let dir = e.path();
+        if !ours || !fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir() && m.file_attributes() & 0x400 == 0) {
+            continue;
+        }
+        let Ok(inside) = fs::read_dir(&dir) else { continue };
+        let files: Vec<_> = inside.flatten().map(|f| f.path()).collect();
+        let only_setups = files.iter().all(|f| {
+            let n = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            n.starts_with("Kanade.Setup.") && n.ends_with(".exe")
+                && fs::symlink_metadata(f).is_ok_and(|m| m.is_file() && m.file_attributes() & 0x400 == 0)
+        });
+        if only_setups {
+            for f in &files {
+                let _ = fs::remove_file(f);
+            }
+            let _ = fs::remove_dir(&dir);
+        }
+    }
+}
+
+#[test]
+fn old_update_folders_go_and_nothing_else() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("kanade-old-updates-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let made = |name: &str, files: &[&str]| {
+        let d = root.join(name);
+        fs::create_dir_all(&d).unwrap();
+        for f in files {
+            fs::write(d.join(f), "sample").unwrap();
+        }
+        d
+    };
+    let old = made("kanade-update-4242-1765800000", &["Kanade.Setup.0.4.1.exe"]);
+    let mixed = made("kanade-update-4242-1765800001", &["Kanade.Setup.0.4.1.exe", "notes.txt"]);
+    let other = made("kanade-update-notes", &["Kanade.Setup.0.4.1.exe"]);
+    let outside = made("outside", &["Kanade.Setup.0.4.1.exe"]);
+    let link = root.join("kanade-update-1-2");
+    assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&link).arg(&outside).output().unwrap().status.success());
+
+    clear_old_updates(&root);
+    assert!(!old.exists(), "an old update folder goes");
+    assert!(mixed.join("notes.txt").exists() && mixed.join("Kanade.Setup.0.4.1.exe").exists(), "a folder holding something else stays whole");
+    assert!(other.exists(), "a folder with another name stays");
+    assert!(outside.join("Kanade.Setup.0.4.1.exe").exists(), "nothing behind a link is touched");
+    let _ = fs::remove_dir(&link);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
