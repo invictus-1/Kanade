@@ -350,10 +350,18 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
         return Err("Choose a full folder path, such as C:\\Kanade.".into());
     }
     fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+    if blocked_component(&dir, &dir.join(MANIFEST)).is_some() {
+        return Err("Choose an install folder without links.".into());
+    }
     let local = payload.total();
     // Progress counts bytes copied plus bytes downloaded.
     let total = local + payload.download();
     let old = read_manifest(&dir);
+    if old.as_ref().is_some_and(|m| first_link(&dir, m).is_some()) || payload.items.iter().any(|item| {
+        payload::inside(&dir, &item.path).is_none_or(|p| blocked_component(&dir, &p).is_some())
+    }) {
+        return Err("The install folder contains a link or an unsafe file name. Nothing was replaced.".into());
+    }
     // An update keeps the pianos that haven't changed, so they need no room either.
     let kept: Vec<Option<PackRecord>> = payload.remote.iter().map(|r| old.as_ref().and_then(|o| kept_pack(&dir, o, r))).collect();
     let needed = payload.installed() - payload.remote.iter().zip(&kept).filter(|(_, k)| k.is_some()).map(|(r, _)| r.installed).sum::<u64>();
@@ -395,6 +403,7 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
     let mut buf = vec![0u8; 1 << 20];
     let (mut done, mut last) = (0u64, Instant::now() - Duration::from_secs(1));
     for (item, target) in payload.items.iter().zip(&targets) {
+        if blocked_component(&dir, target).is_some() { return Err("The install folder changed.".into()); }
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("Couldn't create {}: {e}", parent.display()))?;
         }
@@ -458,7 +467,7 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
     if let Some(old) = &old {
         let keep: std::collections::HashSet<&str> = all_files.iter().map(String::as_str).collect();
         for f in old.files.iter().filter(|f| !keep.contains(f.as_str())) {
-            if let Some(p) = payload::inside(&dir, f) {
+            if let Some(p) = payload::inside(&dir, f).filter(|p| blocked_component(&dir, p).is_none()) {
                 let _ = fs::remove_file(p);
             }
         }
@@ -525,27 +534,39 @@ fn add_files<'a>(files: &mut Vec<String>, new: impl Iterator<Item = &'a String>)
 
 /// Writes the install record beside itself and renames it over, so it is never half-written.
 fn write_manifest(dir: &Path, manifest: &Manifest) -> Result<(), String> {
-    let tmp = dir.join(format!("{MANIFEST}.new"));
-    fs::write(&tmp, serde_json::to_vec_pretty(manifest).unwrap())
-        .and_then(|_| fs::rename(&tmp, dir.join(MANIFEST)))
-        .map_err(|e| format!("Couldn't write Kanade's install record: {e}"))
+    replace_file(&dir.join(MANIFEST), |out| {
+        out.write_all(&serde_json::to_vec_pretty(manifest).unwrap())
+            .map_err(|e| format!("Couldn't write Kanade's install record: {e}"))
+    })
 }
 
-/// Writes `target` as "<name>.new" and renames it over the old file only once complete, so
+/// Writes `target` to a fresh neighbouring file and renames it over the old file only once complete, so
 /// a failure part-way (a full disk, a pulled drive) never leaves a truncated kanade.exe.
 fn replace_file(target: &Path, write: impl FnOnce(&mut File) -> Result<(), String>) -> Result<(), String> {
     let mut name = target.as_os_str().to_owned();
-    name.push(".new");
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    name.push(format!(".{}-{stamp}.new", std::process::id()));
     let tmp = PathBuf::from(name);
     // The file is closed when the closure returns: Windows won't rename an open file.
-    let result = File::create(&tmp)
-        .map_err(|e| format!("Couldn't write {}: {e}", target.display()))
-        .and_then(|mut out| write(&mut out))
-        .and_then(|_| fs::rename(&tmp, target).map_err(|e| format!("Couldn't write {}: {e}", target.display())));
-    if result.is_err() {
-        let _ = fs::remove_file(&tmp);
+    {
+        let mut out = File::create_new(&tmp).map_err(|e| format!("Couldn't write {}: {e}", target.display()))?;
+        write(&mut out)?;
+        out.sync_all().map_err(|e| e.to_string())?;
     }
-    result
+    fs::rename(&tmp, target).map_err(|e| format!("Couldn't write {}: {e}", target.display()))
+}
+
+#[test]
+fn an_interrupted_copy_preserves_the_original_and_a_foreign_sibling() {
+    let root = std::env::temp_dir().join(format!("kanade-copy-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let old = root.join("sample");
+    let extra = root.join("sample.new");
+    File::create_new(&old).unwrap().write_all(b"old").unwrap();
+    File::create_new(&extra).unwrap().write_all(b"extra").unwrap();
+    assert!(replace_file(&old, |_| Err("interrupted".into())).is_err());
+    assert_eq!(fs::read(old).unwrap(), b"old");
+    assert_eq!(fs::read(extra).unwrap(), b"extra");
 }
 
 fn start_menu_dir(app: &AppHandle) -> Option<PathBuf> {
