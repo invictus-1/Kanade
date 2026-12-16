@@ -26,12 +26,14 @@ pub struct Saved {
     /// The last windowed size and place (kept while maximised or full screen, for coming back).
     pub rect: Option<Rect>,
     pub maximized: bool,
+    pub minimized: bool,
+    pub screen: Option<String>,
     pub fullscreen: bool,
 }
 
 impl Default for Saved {
     fn default() -> Self {
-        Saved { remember: true, rect: None, maximized: false, fullscreen: false }
+        Saved { remember: true, rect: None, maximized: false, minimized: false, screen: None, fullscreen: false }
     }
 }
 
@@ -58,10 +60,26 @@ fn write<R: Runtime>(app: &AppHandle<R>, s: &Saved) {
     }
 }
 
-/// Whether enough of `r` (its title bar) is on one of the monitors now connected.
 fn on_screen(r: &Rect, monitors: &[(i32, i32, u32, u32)]) -> bool {
-    let (tx, ty) = (r.x + (r.width as i32).min(200) / 2, r.y + 16);
-    monitors.iter().any(|&(x, y, w, h)| tx >= x && tx < x + w as i32 && ty >= y && ty < y + h as i32)
+    r.width > 0 && r.height > 0 && monitors.iter().any(|&(x, y, w, h)| {
+        r.x >= x && r.y >= y && i64::from(r.x) + i64::from(r.width) <= i64::from(x) + i64::from(w)
+            && i64::from(r.y) + i64::from(r.height) <= i64::from(y) + i64::from(h)
+    })
+}
+
+fn fit(r: Option<Rect>, area: (i32, i32, u32, u32), scale: f64, frame: (u32, u32)) -> Rect {
+    let (x, y, w, h) = area;
+    let span = |old: Option<u32>, default: f64, min: f64, limit: u32| {
+        old.unwrap_or((default * scale) as u32).max((min * scale).ceil() as u32).min(limit.max(1))
+    };
+    let width = span(r.map(|r| r.width), 1320., 960., w.saturating_sub(frame.0));
+    let height = span(r.map(|r| r.height), 860., 620., h.saturating_sub(frame.1));
+    let pos = |start: i32, room: u32, old: Option<i32>| {
+        let last = start.saturating_add_unsigned(room);
+        old.map_or(start.saturating_add_unsigned(room / 2), |p| p.clamp(start, last))
+    };
+    Rect { width, height, x: pos(x, w.saturating_sub(width).saturating_sub(frame.0), r.map(|p| p.x)),
+        y: pos(y, h.saturating_sub(height).saturating_sub(frame.1), r.map(|p| p.y)) }
 }
 
 /// The title bar's colour now: red, green, blue. It starts as the window's background (tauri.conf.json).
@@ -127,20 +145,39 @@ pub fn restore<R: Runtime>(window: &WebviewWindow<R>) {
     let saved = load(app);
     *app.state::<WindowMemory>().0.lock().unwrap() = saved.clone();
     if saved.remember {
-        let monitors: Vec<_> = window
-            .available_monitors()
-            .unwrap_or_default()
-            .iter()
-            .map(|m| (m.position().x, m.position().y, m.size().width, m.size().height))
-            .collect();
-        if let Some(r) = saved.rect.filter(|r| r.width >= 400 && r.height >= 300) {
-            let _ = window.set_size(PhysicalSize::new(r.width, r.height));
-            if on_screen(&r, &monitors) {
-                let _ = window.set_position(PhysicalPosition::new(r.x, r.y));
-            } else {
-                // Its monitor is gone: keep the size, centre it on this one.
-                let _ = window.center();
+        let area = |m: &tauri::Monitor| {
+            let a = m.work_area();
+            (a.position.x, a.position.y, a.size.width, a.size.height)
+        };
+        let monitors = window.available_monitors().unwrap_or_default();
+        let found = monitors.iter().find(|m| {
+            saved.screen.as_ref().is_none_or(|name| m.name() == Some(name))
+                && saved.rect.is_some_and(|r| on_screen(&r, &[area(m)]))
+        });
+        let primary = window.primary_monitor().ok().flatten();
+        if let Some(m) = found.or(primary.as_ref()) {
+            let frame = window.outer_size().ok().zip(window.inner_size().ok())
+                .map(|(a, b)| (a.width.saturating_sub(b.width), a.height.saturating_sub(b.height)))
+                .unwrap_or((16, 40));
+            let a = area(m);
+            let mut r = fit(saved.rect, a, m.scale_factor(), frame);
+            if found.is_none() {
+                r.x = a.0.saturating_add_unsigned(a.2.saturating_sub(r.width).saturating_sub(frame.0) / 2);
+                r.y = a.1.saturating_add_unsigned(a.3.saturating_sub(r.height).saturating_sub(frame.1) / 2);
             }
+            let constrained = (a.2.saturating_sub(frame.0) as f64) < 960. * m.scale_factor()
+                || (a.3.saturating_sub(frame.1) as f64) < 620. * m.scale_factor();
+            if constrained {
+                let _ = window.set_min_size(Some(PhysicalSize::new(r.width, r.height)));
+            }
+            {
+                let mem = app.state::<WindowMemory>();
+                let mut state = mem.0.lock().unwrap();
+                state.screen = m.name().cloned();
+                state.rect = Some(r);
+            }
+            let _ = window.set_position(PhysicalPosition::new(r.x, r.y));
+            let _ = window.set_size(PhysicalSize::new(r.width, r.height));
         }
         if saved.fullscreen {
             let _ = window.set_fullscreen(true);
@@ -149,6 +186,10 @@ pub fn restore<R: Runtime>(window: &WebviewWindow<R>) {
         }
     }
     let _ = window.show();
+    if saved.remember && saved.minimized && window.minimize().is_ok() {
+        app.state::<WindowMemory>().0.lock().unwrap().minimized = true;
+        return;
+    }
     let _ = window.set_focus();
     // Note where it really ended up (centred, say), since moves before showing aren't tracked.
     note(
@@ -162,6 +203,7 @@ pub fn restore<R: Runtime>(window: &WebviewWindow<R>) {
 fn note<R: Runtime>(app: &AppHandle<R>, maximized: bool, fullscreen: bool, place: Option<(PhysicalPosition<i32>, PhysicalSize<u32>)>) {
     let mem = app.state::<WindowMemory>();
     let mut s = mem.0.lock().unwrap();
+    s.minimized = false;
     s.maximized = maximized;
     s.fullscreen = fullscreen;
     // The windowed size and place are kept while maximised or full screen, for coming back.
@@ -177,9 +219,15 @@ pub fn track<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
     }
     match event {
         WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
-            // Minimised windows report a far-off place; skip them.
-            if window.is_minimized().unwrap_or(false) || !window.is_visible().unwrap_or(false) {
+            if !window.is_visible().unwrap_or(false) { return; }
+            if window.is_minimized().unwrap_or(false) {
+                window.state::<WindowMemory>().0.lock().unwrap().minimized = true;
                 return;
+            }
+            if !window.is_maximized().unwrap_or(false) && !window.is_fullscreen().unwrap_or(false) {
+                if let Ok(Some(m)) = window.current_monitor() {
+                    window.state::<WindowMemory>().0.lock().unwrap().screen = m.name().cloned();
+                }
             }
             note(
                 window.app_handle(),
@@ -188,7 +236,13 @@ pub fn track<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
                 window.outer_position().ok().zip(window.inner_size().ok()),
             );
         }
-        WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => save(window.app_handle()),
+        WindowEvent::CloseRequested { .. } => {
+            if window.is_minimized().unwrap_or(false) {
+                window.state::<WindowMemory>().0.lock().unwrap().minimized = true;
+            }
+            save(window.app_handle());
+        }
+        WindowEvent::Destroyed => save(window.app_handle()),
         _ => {}
     }
 }
@@ -244,6 +298,18 @@ mod tests {
     #[test]
     fn old_or_partial_files_still_load() {
         let s: Saved = serde_json::from_str(r#"{"maximized":true}"#).unwrap();
-        assert!(s.remember && s.maximized && s.rect.is_none());
+        assert!(s.remember && s.maximized && !s.minimized && s.screen.is_none() && s.rect.is_none());
+        let s: Saved = serde_json::from_str(r#"{"minimized":true,"maximized":true}"#).unwrap();
+        assert!(s.maximized && s.minimized);
+    }
+
+    #[test]
+    fn fit_on_left_screen() {
+        let area = (-1920, 0, 1920, 1040);
+        let bad = Rect { x: i32::MAX, y: 6, width: u32::MAX, height: 2 };
+        assert!(!on_screen(&bad, &[area]));
+        let r = fit(Some(bad), area, 1.5, (20, 60));
+        assert_eq!((r.x, r.width, r.height), (-1920, 1900, 930));
+        assert!(on_screen(&r, &[area]));
     }
 }
