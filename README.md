@@ -81,7 +81,9 @@ Point Kanade at your MIDI folders once. It keeps them up to date as files arrive
 - **Key effects** when a note lands: Bloom, Ripple or Rise, at subtle, normal or vivid strength.
 - **Note names** on the falling notes and the keys: letters (C D E) or solfège (Do Re Mi), sharps, flats or both, at any size from 70% to 200%, or turned off. Change them mid-song with the **Aa** button.
 - **All 88 keys** or just the song's range, with as much or as little of the music ahead as you like.
-- **Full screen** with `F11`. Kanade remembers its size, place and full-screen state for next time.
+- **Note speed** in Settings → Playback shows the time on screen at 100% tempo. At faster tempos you get the same time to read each note. Slow practice keeps its longer, gentler fall.
+- **Silent count-in** is off by default. Turn it on in Settings → Playback for a quiet 3–2–1 above the keys at 50% tempo or slower. It uses the last three seconds before the first note. A shorter lead-in gives a shorter count.
+- **Full screen** with `F11`. With window memory on, Kanade remembers the normal size and place and whether you left it minimized, maximized or full screen. If the screen is gone it opens on the main one.
 
 ## Install in a minute
 
