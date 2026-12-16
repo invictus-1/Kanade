@@ -1,6 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { visibleSongSeconds } from "../src/fall.ts";
+import { countIn, visibleSongSeconds } from "../src/fall.ts";
+
+test("silent count follows the first note in real seconds", () => {
+  assert.deepEqual([-2, -1.5, -1, -0.5, 0, 1].map(t => countIn(0, t, 0.5)), ["", "3", "2", "1", "", ""]);
+  assert.equal(countIn(1, 0.5, 0.25), "2");
+  assert.equal(countIn(0, -1, 0.55), "");
+});
 
 for (const [speed, seconds] of [[0.25, 51.2], [0.5, 12.8], [1, 3.2], [1.5, 3.2], [2, 3.2]]) {
   test(`The 3.2 second slider at ${speed * 100}%`, () => {

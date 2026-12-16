@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { K } from "../ds";
-import { visibleSongSeconds } from "../fall";
+import { countIn, visibleSongSeconds } from "../fall";
 import { emptyScore, engine, type AudioInfo, type Score, type Song, type SongNote } from "../engine";
 import { comingKeys, endsBefore, Highway, soundingKeys, type Scrub } from "../Highway";
 import { fitRange, fmtTime, keyAt, layout, type KeyBox } from "../keys";
@@ -500,7 +500,7 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
         <HighwayFrame waiting={lv.waiting}>
           <Highway notes={song.notes} getNow={getNow} from={from} to={to} windowSec={windowSec} height={laneH} labels={settings.labels} labelScale={settings.noteSize / 100} names={names} scrub={scrub} />
           <KeyboardStage
-            active={active} notes={song.notes} ends={ends} from={from} to={to} keyMap={keyMap} height={keyH} getNow={getNow} practising={practising} takes={takes} speed={speed} lv={lv}
+            active={active} count={settings.silentCount && playing && speed <= 0.5} notes={song.notes} ends={ends} from={from} to={to} keyMap={keyMap} height={keyH} getNow={getNow} practising={practising} takes={takes} speed={speed} lv={lv}
             effect={settings.effects ? settings.effect : "off"} intensity={settings.intensity} labels={settings.labels} scale={settings.noteSize / 100} names={names} press={press} release={release}
           />
         </HighwayFrame>
@@ -563,11 +563,12 @@ function HighwayFrame({ waiting, children }: { waiting: Live<boolean>; children:
  * The keyboard under the notes: keys the song presses, hints for the player's next chord and
  * keys the player holds. Worked out every frame, but redrawn only when they change.
  */
-const KeyboardStage = memo(function KeyboardStage({ active, notes, ends, from, to, keyMap, height, getNow, practising, takes, speed, lv, effect, intensity, labels, scale, names, press, release }: {
-  active: boolean; notes: SongNote[]; ends: Float64Array; from: number; to: number; keyMap: Record<number, KeyBox>; height: number; getNow: () => number;
+const KeyboardStage = memo(function KeyboardStage({ active, count, notes, ends, from, to, keyMap, height, getNow, practising, takes, speed, lv, effect, intensity, labels, scale, names, press, release }: {
+  active: boolean; count: boolean; notes: SongNote[]; ends: Float64Array; from: number; to: number; keyMap: Record<number, KeyBox>; height: number; getNow: () => number;
   practising: boolean; takes: (h: 0 | 1) => boolean; speed: number; lv: PlayerLive; effect: KeyEffect | "off"; intensity: Intensity; labels: boolean; scale: number; names: NameOptions;
   press: (k: number, vel: number) => void; release: (k: number) => void;
 }) {
+  const counter = useRef<HTMLSpanElement>(null);
   const userKeys = useLive(lv.userKeys);
   const missKeys = useLive(lv.missKeys);
   // In practice the player's own notes show as hints, not as keys the song presses.
@@ -580,6 +581,10 @@ const KeyboardStage = memo(function KeyboardStage({ active, notes, ends, from, t
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const t = getNow();
+      if (counter.current) {
+        const digit = !lv.waiting.get() && notes.length ? countIn(notes[0].s, t, speed) : "";
+        if (counter.current.textContent !== digit) counter.current.textContent = digit;
+      }
       const keys = soundingKeys(notes, ends, t, practising ? takes : undefined);
       const ks = sig(keys);
       if (ks !== keySig) { keySig = ks; setSongKeys(keys); }
@@ -616,6 +621,7 @@ const KeyboardStage = memo(function KeyboardStage({ active, notes, ends, from, t
 
   return (
     <div className="keys" onPointerDown={onPointer} onPointerMove={onPointer} onPointerUp={onPointer} onPointerCancel={onPointer}>
+      {active && count ? <span ref={counter} className="silent-count" aria-hidden="true" /> : null}
       <Keyboard low={from} high={to} pressed={pressed} hints={hints} height={height} effect={effect} intensity={intensity} labels={labels ? "none" : "c"} label="Piano keyboard" />
       {labels ? <KeyNames map={keyMap} from={from} to={to} height={height} scale={scale} names={names} pressed={pressed} /> : null}
     </div>

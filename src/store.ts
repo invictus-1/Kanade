@@ -72,6 +72,7 @@ export interface Settings {
   fullKeyboard: boolean;
   /** Seconds of falling notes before bar one. */
   leadIn: number;
+  silentCount: boolean;
   /** Seconds of music visible above the keyboard at 100% tempo. */
   window: number;
   /** Which hands the player takes in the player screen. */
@@ -92,7 +93,7 @@ export type Hands = "none" | "left" | "right" | "both";
 
 export const DEFAULTS: Settings = {
   theme: "noir", piano: "accurate-salamander", volume: 80, folders: [], effects: true, effect: "bloom", intensity: "normal",
-  labels: true, fullKeyboard: true, leadIn: 2, window: 3.2, hands: "none", wait: true, checkUpdates: true, noteSize: 100,
+  labels: true, fullKeyboard: true, leadIn: 2, silentCount: false, window: 3.2, hands: "none", wait: true, checkUpdates: true, noteSize: 100,
   nameStyle: "letters", accidentals: "mixed",
 };
 
@@ -113,6 +114,7 @@ const SETTING_CHECKS: { [K in keyof Settings]: (v: unknown) => Settings[K] | und
   labels: bool,
   fullKeyboard: bool,
   leadIn: num(0, 5),
+  silentCount: bool,
   window: num(1.2, 6),
   hands: oneOf<Hands>("none", "left", "right", "both"),
   wait: bool,

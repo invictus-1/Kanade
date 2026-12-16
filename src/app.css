@@ -335,6 +335,16 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .hw-lane { flex: none; }
 .hw-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; }
 .hw-canvas:active { cursor: grabbing; }
+.silent-count {
+  position: absolute; bottom: calc(100% + 16px); left: 20px; z-index: 3; pointer-events: none;
+  font: 600 44px/1 var(--font-display); text-align: center; color: var(--gold-ink);
+  text-shadow: 0 1px 4px var(--lane), 0 0 10px var(--lane); min-width: 1em;
+}
+.silent-count:not(:empty)::before, .silent-count:not(:empty)::after {
+  content: ""; position: absolute; top: 60%; width: 4px; height: 4px; background: currentColor; transform: rotate(45deg);
+}
+.silent-count::before { left: 0; }
+.silent-count::after { right: 0; }
 .key-names { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
 /* Note names grow with the note size setting, but never wider than their key allows,
    so neighbours don't run into each other on a full keyboard (cqw: the key's width). */

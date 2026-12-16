@@ -333,6 +333,9 @@ function PlaybackSection({ settings, update }: Pick<Props, "settings" | "update"
         <div className="set-slider">
           <K.Slider label="Lead-in" value={settings.leadIn * 2} min={0} max={10} onChange={(v: number) => update({ leadIn: v / 2 })} format={(v: number) => (v ? `${(v / 2).toFixed(1)} s before the first note` : "None")} />
         </div>
+        <div className="set-toggles">
+          <K.Toggle label="Silent count-in" description="At 50% tempo or slower, count down the last three seconds before the first note. A shorter lead-in gives a shorter count." checked={settings.silentCount} onChange={(v: boolean) => update({ silentCount: v })} />
+        </div>
       </Group>
       <Group title="Practice" intro="Pick the hands you play with the Listen / Left / Right / Both switch in the player. The song plays the other hand and scores yours.">
         <div className="set-toggles">
