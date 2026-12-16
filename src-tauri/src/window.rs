@@ -185,11 +185,9 @@ pub fn restore<R: Runtime>(window: &WebviewWindow<R>) {
             let _ = window.maximize();
         }
     }
+    // Quit while minimised, Kanade still opens on screen: it is always started by hand, never with Windows
+    // (the suite's rule). It comes back maximised or full screen if it was before it was minimised.
     let _ = window.show();
-    if saved.remember && saved.minimized && window.minimize().is_ok() {
-        app.state::<WindowMemory>().0.lock().unwrap().minimized = true;
-        return;
-    }
     let _ = window.set_focus();
     // Note where it really ended up (centred, say), since moves before showing aren't tracked.
     note(

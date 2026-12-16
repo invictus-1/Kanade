@@ -83,7 +83,7 @@ Point Kanade at your MIDI folders once. It keeps them up to date as files arrive
 - **All 88 keys** or just the song's range, with as much or as little of the music ahead as you like.
 - **Note speed** in Settings → Playback shows the time on screen at 100% tempo. At faster tempos you get the same time to read each note. Slow practice keeps its longer, gentler fall.
 - **Silent count-in** is off by default. Turn it on in Settings → Playback for a quiet 3–2–1 beside the keys at 50% tempo or slower. It uses the last three seconds before the first note. A shorter lead-in gives a shorter count.
-- **Full screen** with `F11`. With window memory on, Kanade remembers the normal size and place and whether you left it minimized, maximized or full screen. If the screen is gone it opens on the main one.
+- **Full screen** with `F11`. With window memory on, Kanade remembers the normal size and place and whether you left it maximized or full screen. Closed while minimized, it opens on screen again. If the screen is gone it opens on the main one.
 
 ## Install in a minute
 
