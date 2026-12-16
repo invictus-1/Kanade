@@ -122,16 +122,51 @@ pub fn install_pack(remote: &Remote, dir: &Path, progress: impl FnMut(u64, &str)
 fn install_pack_with(remote: &Remote, dir: &Path, drop_at: Option<u64>, progress: impl FnMut(u64, &str)) -> Result<(PackHeader, u32), String> {
     // The name comes from the setup's own index; anything odd still gets a plain folder name.
     let name = if remote.name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') { remote.name.as_str() } else { "pack" };
-    let staging = dir.join(format!(".kanade-staging-{name}"));
-    // Left over from a run that was killed part-way.
-    let _ = fs::remove_dir_all(&staging);
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let staging = dir.join(format!(".kanade-staging-{name}-{}-{stamp}", std::process::id()));
+    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    fs::create_dir(&staging).map_err(|e| e.to_string())?;
     let result = download_and_place(remote, dir, &staging, drop_at, progress);
     let _ = fs::remove_dir_all(&staging);
     result
 }
 
+fn pack_paths(name: &str, header: &PackHeader) -> Result<Vec<std::path::PathBuf>, String> {
+    if name.is_empty() || header.name != name || header.files.is_empty()
+        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+        return Err("The piano download has an unexpected name or is empty.".into());
+    }
+    let folder = format!("instruments/{name}/");
+    let mut seen = std::collections::HashSet::new();
+    let mut places = Vec::with_capacity(header.files.len());
+    for f in &header.files {
+        let rel = payload::safe_path(&f.path).ok_or("The piano download contains an unsafe file name.")?;
+        if !f.path.starts_with(&folder) || !seen.insert(f.path.to_lowercase())
+            || crate::PROTECTED.iter().any(|p| rel.as_os_str().eq_ignore_ascii_case(p)) {
+            return Err("The piano download contains a duplicate file or a file outside its folder.".into());
+        }
+        places.push(rel);
+    }
+    Ok(places)
+}
+
+#[test]
+fn one_piano_only() {
+    let header = |names: &[&str]| PackHeader {
+        name: "one".into(),
+        files: names.iter().map(|p| payload::PackFile { path: p.to_string(), size: 2 }).collect(),
+    };
+    let one = "instruments/one/A.wav";
+    assert!(pack_paths("one", &header(&[one])).is_ok());
+    assert!(pack_paths("two", &header(&[one])).is_err());
+    for bad in ["instruments/one/a.wav", "instruments/two/x.sfz", "instruments/one/../x", "sfizz.dll"] {
+        assert!(pack_paths("one", &header(&[one, bad])).is_err());
+    }
+}
+
 fn download_and_place(remote: &Remote, dir: &Path, staging: &Path, drop_at: Option<u64>, mut progress: impl FnMut(u64, &str)) -> Result<(PackHeader, u32), String> {
     let agent = ureq::AgentBuilder::new()
+        .https_only(true)
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(30))
         .user_agent(concat!("Kanade-Setup/", env!("CARGO_PKG_VERSION")))
@@ -140,16 +175,12 @@ fn download_and_place(remote: &Remote, dir: &Path, staging: &Path, drop_at: Opti
     let mut r = Hashed { inner: stream, hash: Sha256::new() };
     let (header, header_len) = read_pack_header(&mut r, remote.size).map_err(|e| e.to_string())?;
     // Every name is checked before anything is written, and the sizes must add up to the pack.
-    let mut places = Vec::with_capacity(header.files.len());
-    for f in &header.files {
-        let rel = payload::safe_path(&f.path).ok_or("The piano download contains an unsafe file name.")?;
-        if crate::PROTECTED.iter().any(|p| rel.as_os_str().eq_ignore_ascii_case(p)) {
-            return Err("The piano download would replace Kanade's own files.".into());
-        }
-        places.push(rel);
+    let places = pack_paths(&remote.name, &header)?;
+    if places.iter().any(|rel| crate::blocked_component(dir, &dir.join(rel)).is_some()) {
+        return Err("The piano folder contains a link or unreadable path.".into());
     }
     let total = header.files.iter().try_fold(header_len, |sum, f| sum.checked_add(f.size));
-    if total != Some(remote.size) {
+    if total != Some(remote.size) || header_len.checked_add(remote.installed) != Some(remote.size) {
         return Err("The piano download was damaged on the way. Try again.".into());
     }
     let mut buf = vec![0u8; 1 << 20];
@@ -158,7 +189,7 @@ fn download_and_place(remote: &Remote, dir: &Path, staging: &Path, drop_at: Opti
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("Couldn't create {}: {e}", parent.display()))?;
         }
-        let mut out = File::create(&target).map_err(|e| format!("Couldn't write {}: {e}", target.display()))?;
+        let mut out = File::create_new(&target).map_err(|e| format!("Couldn't write {}: {e}", target.display()))?;
         let mut left = f.size;
         while left > 0 {
             let chunk = left.min(buf.len() as u64) as usize;
@@ -179,7 +210,7 @@ fn download_and_place(remote: &Remote, dir: &Path, staging: &Path, drop_at: Opti
     for rel in &places {
         let from = staging.join(rel);
         let to = dir.join(rel);
-        if !to.starts_with(dir) {
+        if !to.starts_with(dir) || crate::blocked_component(dir, &to).is_some() || crate::blocked_component(staging, &from).is_some() {
             return Err("The piano download contains an unsafe file name.".into());
         }
         if let Some(parent) = to.parent() {
