@@ -590,30 +590,47 @@ fn forget_problems(data: &Path, admin: bool) {
 
 /// The install folder, or a folder in it on the way to one of Kanade's files, if it is a link to somewhere else.
 fn first_link(dir: &Path, manifest: &Manifest) -> Option<PathBuf> {
-    let is_link = |d: &Path| fs::symlink_metadata(d).is_ok_and(|m| m.file_type().is_symlink());
-    if is_link(dir) {
-        return Some(dir.to_path_buf());
-    }
-    manifest
-        .files
-        .iter()
-        .filter_map(|f| payload::inside(dir, f))
-        .find_map(|p| p.ancestors().skip(1).take_while(|d| d.starts_with(dir)).find(|d| is_link(d)).map(Path::to_path_buf))
+    std::iter::once(MANIFEST).chain([APP_EXE, UNINSTALLER]).chain(manifest.files.iter().map(String::as_str))
+        .find_map(|name| {
+            let Some(p) = payload::inside(dir, name) else { return Some(dir.to_owned()) };
+            blocked_component(dir, &p)
+        })
 }
 
-/// Takes Kanade off the system (`system`: the shortcuts and Windows' list of programs), then removes the
-/// files the installer put in `dir`, and only those. Run as administrator nothing behind a link is removed,
-/// which anyone could have put there to lead the uninstaller to a folder that isn't theirs. So if the install
-/// folder, or a folder in it, is a link, it stops before anything at all is gone: otherwise Kanade would leave
-/// Windows' list and its shortcuts but keep its program.
-fn remove_install(dir: &Path, manifest: &Manifest, admin: bool, system: impl FnOnce(), mut progress: impl FnMut(u64, u64, &str)) -> Result<(), String> {
-    if admin {
-        if let Some(link) = first_link(dir, manifest) {
-            return Err(format!(
-                "Nothing was removed: {} is a link to another folder, and with administrator rights the uninstaller never deletes anything behind a link. Start it again without administrator rights, or delete that folder yourself.",
-                link.display()
-            ));
+/// Inspect from the root down, without following a link to inspect its children.
+/// Missing files are normal after an interrupted installation.
+fn blocked_component(dir: &Path, file: &Path) -> Option<PathBuf> {
+    use std::os::windows::fs::MetadataExt;
+    let Ok(rel) = file.strip_prefix(dir) else { return Some(dir.to_owned()) };
+    let mut part = dir.to_owned();
+    for component in std::iter::once(None).chain(rel.iter().map(Some)) {
+        if let Some(name) = component { part.push(name); }
+        match fs::symlink_metadata(&part) {
+            Ok(m) if m.file_attributes() & 0x400 == 0 && (part == file || m.is_dir()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+            _ => return Some(part),
         }
+    }
+    None
+}
+
+#[test]
+fn invalid_record_is_blocked_before_registration() {
+    let root = std::env::temp_dir().join(format!("kanade-check-{}", std::process::id()));
+    std::fs::create_dir(&root).unwrap();
+    let mut list = Manifest { files: vec!["instruments/piano/note.wav".into()], ..Default::default() };
+    assert_eq!(first_link(&root, &list), None);
+    let trouble = root.join("instruments");
+    File::create_new(&trouble).unwrap();
+    assert_eq!(first_link(&root, &list), Some(trouble));
+    list.files = vec!["../outside".into()];
+    assert!(first_link(&root, &list).is_some());
+}
+
+/// Check before changing shortcuts or registration, regardless of elevation.
+fn remove_install(dir: &Path, manifest: &Manifest, _admin: bool, system: impl FnOnce(), mut progress: impl FnMut(u64, u64, &str)) -> Result<(), String> {
+    if let Some(link) = first_link(dir, manifest) {
+        return Err(format!("Nothing was removed. Kanade found a link or an unreadable path at {}. Check the install folder and try again.", link.display()));
     }
     system();
 
@@ -624,7 +641,7 @@ fn remove_install(dir: &Path, manifest: &Manifest, admin: bool, system: impl FnO
     let mut last = Instant::now() - Duration::from_secs(1);
     for (i, f) in manifest.files.iter().enumerate() {
         let Some(p) = payload::inside(dir, f) else { continue };
-        if admin && !no_links(dir, &p) {
+        if blocked_component(dir, &p).is_some() {
             continue;
         }
         let _ = fs::remove_file(&p);
@@ -658,6 +675,9 @@ fn remove_install(dir: &Path, manifest: &Manifest, admin: bool, system: impl FnO
 
 fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), String> {
     let dir = uninstall_dir().ok_or("Kanade's install folder wasn't found.")?;
+    if blocked_component(&dir, &dir.join(MANIFEST)).is_some() || blocked_component(&dir, &dir.join(APP_EXE)).is_some() {
+        return Err("Nothing was removed. Check the link or unreadable path in the install folder.".into());
+    }
     check_not_running(&dir)?;
     let manifest = read_manifest(&dir).ok_or("Kanade's install record is missing, so nothing was removed.")?;
     let me = std::env::current_exe().ok();
@@ -861,7 +881,7 @@ mod tests {
     /// Run as administrator with a link for the install folder (or a folder in it), the uninstaller used to take
     /// Kanade off Windows' list and its shortcuts, skip every file behind the link, and report success.
     #[test]
-    fn as_administrator_a_linked_install_folder_stops_before_anything_is_removed() {
+    fn a_linked_install_folder_stops_before_anything_is_removed_with_or_without_admin() {
         let root = std::env::temp_dir().join(format!("kanade-uninstall-link-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let link = |at: &Path, to: &Path| assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(at).arg(to).output().unwrap().status.success());
@@ -900,10 +920,12 @@ mod tests {
         assert!(result.is_err() && !system_touched);
         assert!(all_there(&real) && all_there(&pianos));
 
-        // Without administrator rights a link is the person's own: everything goes as before.
-        let (result, system_touched) = uninstall(&real, false);
-        assert!(result.is_ok() && system_touched);
-        assert!(!real.join("kanade.exe").exists() && !real.join(MANIFEST).exists());
+        // An ordinary uninstall must preserve the same files and registration.
+        for folder in [&real, &dir] {
+            let (result, system_touched) = uninstall(folder, false);
+            assert!(result.is_err() && !system_touched);
+            assert!(all_there(folder) && all_there(&pianos) && all_there(&other));
+        }
 
         // An ordinary install, as administrator: removed completely.
         let plain = root.join("plain");
