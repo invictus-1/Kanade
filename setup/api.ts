@@ -93,7 +93,7 @@ function simulate(kind: "install" | "uninstall") {
         if (s++ < 3) setTimeout(fin, 260);
         else {
           const fail = params.get("fail");
-          listeners.finished.forEach((cb) => cb(fail ? { ok: false, error: "Kanade is open. Close it, then try again." } : { ok: true, error: null }));
+          listeners.finished.forEach((cb) => cb(fail ? { ok: false, error: fail === "1" ? "Kanade is open. Close it, then try again." : fail } : { ok: true, error: null }));
         }
       };
       fin();
