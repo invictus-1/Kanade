@@ -552,12 +552,22 @@ fn start_menu_dir(app: &AppHandle) -> Option<PathBuf> {
     app.path().data_dir().ok().map(|d| d.join(r"Microsoft\Windows\Start Menu\Programs"))
 }
 
+fn kanade_link(lnk: &Path) -> bool {
+    lnk.file_name().is_some_and(|n| n.eq_ignore_ascii_case("Kanade.lnk"))
+}
+
+#[test]
+fn only_kanade_shortcuts() {
+    assert!(kanade_link(Path::new("Desktop/Kanade.lnk")));
+    assert!(!kanade_link(Path::new("Desktop/Other.lnk")));
+}
+
 /// Whether `lnk` is a shortcut directly in the Desktop or Start Menu folder, the only places
 /// Setup puts them; an install record that names any other file is not acted on.
 fn is_our_shortcut(app: &AppHandle, lnk: &Path) -> bool {
     let key = |p: &Path| p.to_string_lossy().trim_end_matches('\\').to_lowercase();
     let folders = [app.path().desktop_dir().ok(), start_menu_dir(app)];
-    lnk.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
+    kanade_link(lnk)
         && lnk.parent().is_some_and(|parent| folders.iter().flatten().any(|f| key(f) == key(parent)))
 }
 
