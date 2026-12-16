@@ -599,12 +599,10 @@ fn no_links(dir: &Path, file: &Path) -> bool {
 }
 
 /// Removes the list of problems from Kanade's data folder: its own three files and the folder, never
-/// whatever else is there. Run as administrator it doesn't go through a link, which anyone could have put
-/// there to lead it to a folder that isn't theirs. Without those rights a link is one the person made
-/// themself, to keep the folder on another drive.
+/// whatever else is there. Stop at a linked folder even for an ordinary uninstall.
 fn forget_problems(data: &Path, admin: bool) {
     let dir = data.join("Problems");
-    if admin && !no_links(data, &dir.join("problems.txt")) {
+    if !removal_root(&dir) || admin && !no_links(data, &dir.join("problems.txt")) {
         return;
     }
     // Another program may be reading one of them, so this is tried for a moment.
@@ -706,6 +704,10 @@ fn remove_install(dir: &Path, manifest: &Manifest, _admin: bool, system: impl Fn
 
 fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<(), String> {
     let dir = uninstall_dir().ok_or("Kanade's install folder wasn't found.")?;
+    if !removal_root(&dir) || !setup.test && (!app.path().local_data_dir().is_ok_and(|d| removal_root(&d.join(APP_ID).join("Problems")))
+        || !app.path().data_dir().is_ok_and(|d| removal_root(&d.join(APP_ID)))) {
+        return Err("The program or data folder is linked or unreadable. Nothing was removed.".into());
+    }
     if blocked_component(&dir, &dir.join(MANIFEST)).is_some() || blocked_component(&dir, &dir.join(APP_EXE)).is_some() {
         return Err("Nothing was removed. Check the link or unreadable path in the install folder.".into());
     }
@@ -892,9 +894,9 @@ mod tests {
         forget_problems(&data, true);
         assert!(other.join("Problems/problems.txt").exists());
         assert!(!no_links(&data, &data.join("a.txt")) && !no_links(&root, &data.join("Problems/a.txt")));
-        // The person's own rights: the list goes, and nothing else.
+        // The data folder stays untouched in ordinary mode too.
         forget_problems(&data, false);
-        assert!(!other.join("Problems/problems.txt").exists() && other.join("Problems/theirs.txt").exists());
+        assert!(other.join("Problems/problems.txt").exists() && other.join("Problems/theirs.txt").exists());
         // Not keeping the settings takes the link away, not what it leads to.
         fs::remove_dir_all(&data).unwrap();
         assert!(fs::symlink_metadata(&data).is_err() && other.join("Problems/theirs.txt").exists());
@@ -1003,5 +1005,41 @@ mod tests {
         fs::remove_file(dir.join("instruments/one/x.sfz")).unwrap();
         assert!(kept_pack(&dir, &old, &remote("one", 99)).is_none(), "a file is gone");
         fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+/// Check before closing the app, changing registration or removing any shortcuts.
+/// A missing leaf is normal. An unreadable or redirected ancestor is not.
+fn removal_root(root: &std::path::Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    removal_chain(root, |p| match std::fs::symlink_metadata(p) {
+        Ok(m) => m.is_dir() && m.file_attributes() & 0x400 == 0,
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+    })
+}
+fn removal_chain(root: &std::path::Path, check: impl FnMut(&std::path::Path) -> bool) -> bool {
+    use std::path::{Component, Prefix};
+    root.is_absolute() && matches!(root.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_)))
+        && root.file_name().is_some()
+        && !root.to_string_lossy().split(['/', '\\']).skip(1).any(|s| s.contains(':') || s.ends_with([' ', '.']))
+        && root.ancestors().collect::<Vec<_>>().into_iter().rev().all(check)
+}
+
+#[test]
+fn both_modes_stop_before_a_linked_root() {
+    use std::path::Path;
+    let root = Path::new(r"Q:\Sample\Books\Local");
+    assert!(removal_chain(root, |_| true));
+    for denied in root.ancestors() {
+        let mut reached = false;
+        assert!(!removal_chain(root, |p| {
+            assert!(!reached);
+            reached = p == denied;
+            !reached
+        }));
+        assert!(reached);
+    }
+    for bad in [r"relative", r"Q:\Sample\..\Local", r"Q:\Sample. \Local", r"Q:\", r"\\server\share\App"] {
+        assert!(!removal_chain(Path::new(bad), |_| true));
     }
 }
