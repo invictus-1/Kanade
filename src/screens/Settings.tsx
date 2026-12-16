@@ -328,7 +328,7 @@ function PlaybackSection({ settings, update }: Pick<Props, "settings" | "update"
     <>
       <Group title="Falling notes">
         <div className="set-slider">
-          <K.Slider label="Note speed" value={Math.round((6.4 - settings.window) * 10)} min={4} max={52} onChange={(v: number) => update({ window: Math.round((6.4 - v / 10) * 10) / 10 })} format={() => `${settings.window.toFixed(1)} s on screen`} />
+          <K.Slider label="Note speed" value={Math.round((6.4 - settings.window) * 10)} min={4} max={52} onChange={(v: number) => update({ window: Math.round((6.4 - v / 10) * 10) / 10 })} format={() => `${settings.window.toFixed(1)} s on screen at 100 %`} />
         </div>
         <div className="set-slider">
           <K.Slider label="Lead-in" value={settings.leadIn * 2} min={0} max={10} onChange={(v: number) => update({ leadIn: v / 2 })} format={(v: number) => (v ? `${(v / 2).toFixed(1)} s before the first note` : "None")} />

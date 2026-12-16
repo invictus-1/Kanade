@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { K } from "../ds";
+import { visibleSongSeconds } from "../fall";
 import { emptyScore, engine, type AudioInfo, type Score, type Song, type SongNote } from "../engine";
 import { comingKeys, endsBefore, Highway, soundingKeys, type Scrub } from "../Highway";
 import { fitRange, fmtTime, keyAt, layout, type KeyBox } from "../keys";
@@ -455,7 +456,7 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
 
   const keyH = Math.round(Math.min(150, Math.max(96, stageH * 0.2)));
   const laneH = Math.max(120, stageH - keyH);
-  const windowSec = settings.window / speed;
+  const windowSec = visibleSongSeconds(settings.window, speed);
   const current = piano.instruments.find((i) => i.id === (piano.ready ?? piano.selected));
   const d = song.difficulty;
   const hardPct = (d.hardestAt / song.duration) * 100;
