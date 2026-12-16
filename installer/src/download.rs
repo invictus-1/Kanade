@@ -125,10 +125,112 @@ fn install_pack_with(remote: &Remote, dir: &Path, drop_at: Option<u64>, progress
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     let staging = dir.join(format!(".kanade-staging-{name}-{}-{stamp}", std::process::id()));
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    // A download of this piano that was ended part-way left its staging folder, which can hold over a gigabyte.
+    clear_staging(dir, Some(name));
     fs::create_dir(&staging).map_err(|e| e.to_string())?;
     let result = download_and_place(remote, dir, &staging, drop_at, progress);
     let _ = fs::remove_dir_all(&staging);
     result
+}
+
+/// Whether `folder` is a staging folder a download made: `.kanade-staging-<piano>-<process>-<time>`,
+/// of the piano `name` if one is given.
+fn is_staging(folder: &str, name: Option<&str>) -> bool {
+    let Some(rest) = folder.strip_prefix(".kanade-staging-") else { return false };
+    // The piano's name may hold dashes itself, so the two numbers are read from the end.
+    let mut parts = rest.rsplitn(3, '-');
+    let (Some(stamp), Some(pid), Some(piano)) = (parts.next(), parts.next(), parts.next()) else { return false };
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    number(stamp) && number(pid) && !piano.is_empty() && name.is_none_or(|n| n == piano)
+}
+
+/// Removes the staging folders that earlier downloads left in `dir` (only those of the piano `name`, if
+/// given), and nothing else. Only when `dir` and the staging folder are real folders, not links. Inside,
+/// a link is taken away itself and never followed, so nothing outside the staging folder is touched.
+pub fn clear_staging(dir: &Path, name: Option<&str>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let path = e.path();
+        if !is_staging(&e.file_name().to_string_lossy(), name) || crate::blocked_component(dir, &path).is_some() {
+            continue;
+        }
+        remove_tree(&path);
+    }
+}
+
+/// Removes `folder` and what is in it, without ever going through a link (or any other reparse point).
+fn remove_tree(folder: &Path) {
+    use std::os::windows::fs::MetadataExt;
+    if let Ok(entries) = fs::read_dir(folder) {
+        for e in entries.flatten() {
+            let path = e.path();
+            let Ok(m) = fs::symlink_metadata(&path) else { continue };
+            if m.file_attributes() & 0x400 != 0 {
+                // A link: only the link itself goes.
+                let _ = if m.is_dir() || m.file_attributes() & 0x10 != 0 { fs::remove_dir(&path) } else { fs::remove_file(&path) };
+            } else if m.is_dir() {
+                remove_tree(&path);
+            } else {
+                let _ = fs::remove_file(&path);
+            }
+        }
+    }
+    let _ = fs::remove_dir(folder);
+}
+
+#[test]
+fn old_staging_folders_go_and_nothing_else() {
+    let root = std::env::temp_dir().join(format!("kanade-staging-test-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let (dir, outside) = (root.join("Kanade"), root.join("outside"));
+    let link = |at: &Path, to: &Path| {
+        let out = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(at).arg(to).output().unwrap();
+        assert!(out.status.success(), "{} -> {}: {}", at.display(), to.display(), String::from_utf8_lossy(&out.stdout));
+    };
+    let fill = |d: &Path| {
+        fs::create_dir_all(d.join("instruments/salamander/Samples")).unwrap();
+        fs::write(d.join("instruments/salamander/Samples/C4v8.flac"), "x").unwrap();
+    };
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(outside.join("theirs.txt"), "x").unwrap();
+    let old_same = dir.join(".kanade-staging-salamander-4242-1765800000000000000");
+    let old_other = dir.join(".kanade-staging-accurate-salamander-4242-1765800000000000000");
+    for d in [&old_same, &old_other] {
+        fill(d);
+    }
+    // A link planted inside a staging folder, and one in place of a staging folder.
+    link(&old_same.join("instruments").join("elsewhere"), &outside);
+    let planted = dir.join(".kanade-staging-salamander-1-2");
+    link(&planted, &outside);
+    // Not staging folders, though the names come close.
+    for keep in [".kanade-staging-salamander", ".kanade-staging-salamander-x-1", "instruments"] {
+        fill(&dir.join(keep));
+    }
+
+    clear_staging(&dir, Some("salamander"));
+    assert!(!old_same.exists(), "the old staging folder of this piano goes");
+    assert!(old_other.exists(), "another piano's stays");
+    assert!(outside.join("theirs.txt").exists(), "nothing behind a link is touched");
+    assert!(fs::symlink_metadata(&planted).is_ok(), "a link in place of a staging folder is left alone");
+    for keep in [".kanade-staging-salamander", ".kanade-staging-salamander-x-1", "instruments"] {
+        assert!(dir.join(keep).join("instruments/salamander/Samples/C4v8.flac").exists(), "{keep}");
+    }
+    // The uninstaller's turn: every piano's.
+    clear_staging(&dir, None);
+    assert!(!old_other.exists() && outside.join("theirs.txt").exists());
+    // The install folder itself is a link: nothing is done.
+    let real = root.join("real");
+    let old = real.join(".kanade-staging-salamander-7-8");
+    fill(&old);
+    let linked = root.join("linked");
+    link(&linked, &real);
+    clear_staging(&linked, None);
+    assert!(old.join("instruments/salamander/Samples/C4v8.flac").exists());
+
+    let _ = fs::remove_dir(&planted);
+    let _ = fs::remove_dir(&linked);
+    assert!(outside.join("theirs.txt").exists());
+    fs::remove_dir_all(&root).unwrap();
 }
 
 fn pack_paths(name: &str, header: &PackHeader) -> Result<Vec<std::path::PathBuf>, String> {

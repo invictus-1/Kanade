@@ -697,6 +697,8 @@ fn remove_install(dir: &Path, manifest: &Manifest, _admin: bool, system: impl Fn
     for d in &dirs {
         let _ = fs::remove_dir(d);
     }
+    // Staging folders a piano download left when it was ended part-way (not in the record, but the installer's own).
+    download::clear_staging(dir, None);
     let _ = fs::remove_file(dir.join(MANIFEST));
     let _ = fs::remove_file(dir.join("first-run.test.json"));
     Ok(())
