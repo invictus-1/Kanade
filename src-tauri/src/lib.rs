@@ -527,11 +527,56 @@ fn midi_arg(args: impl Iterator<Item = String>, cwd: Option<&Path>) -> Option<St
     })
 }
 
+#[link(name = "user32")]
+extern "system" {
+    fn PeekMessageW(msg: *mut std::ffi::c_void, window: *mut std::ffi::c_void, first: u32, last: u32, remove: u32) -> i32;
+    fn AllowSetForegroundWindow(process: u32) -> i32;
+}
+
+/// Kanade was asked to close. A start that reaches it from now on would go with it, so it's kept
+/// here, and Kanade opens again for it once it has closed. Asking to close anew forgets an older one.
+static CLOSING: AtomicBool = AtomicBool::new(false);
+static AGAIN: Mutex<Option<(Vec<String>, String)>> = Mutex::new(None);
+
+pub fn closing() {
+    *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    CLOSING.store(true, Ordering::SeqCst);
+}
+
+fn keep_start(args: &[String], cwd: &str) {
+    if CLOSING.load(Ordering::SeqCst) {
+        *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) = Some((args.to_vec(), cwd.to_string()));
+    }
+}
+
+/// Takes in what is already on its way, then lets go of "Kanade is running": a later start opens
+/// its own Kanade.
+fn stop_taking_starts(app: &tauri::AppHandle) {
+    // MSG is 48 bytes; nothing in it is read. 0: the message stays where it is.
+    let mut msg = [0u64; 6];
+    unsafe { PeekMessageW(msg.as_mut_ptr().cast(), std::ptr::null_mut(), 0, 0, 0) };
+    tauri_plugin_single_instance::destroy(app);
+}
+
+fn open_again() {
+    let Some((args, cwd)) = AGAIN.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let Ok(exe) = std::env::current_exe() else { return };
+    let mut new = std::process::Command::new(exe);
+    new.args(args.into_iter().skip(1));
+    if std::path::Path::new(&cwd).is_dir() {
+        new.current_dir(cwd);
+    }
+    if let Ok(child) = new.spawn() {
+        unsafe { AllowSetForegroundWindow(child.id()) };
+    }
+}
+
 /// Opening a MIDI file from Explorer while Kanade runs starts a second copy; the
 /// single-instance plugin closes it and hands its arguments here. The window comes to the
 /// front, and the file reaches the page as if it had been dropped on the window, which the
 /// page already knows how to open.
 fn second_instance(app: &tauri::AppHandle, args: Vec<String>, cwd: String) {
+    keep_start(&args, &cwd);
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.unminimize();
         let _ = main.show();
@@ -697,8 +742,10 @@ pub fn run() {
         .run(|app, event| {
             // Closing for an update doesn't pass through the window's close button.
             if let tauri::RunEvent::Exit = event {
+                stop_taking_starts(app);
                 window::save(app);
                 problems::finish();
+                open_again();
             }
         });
 }

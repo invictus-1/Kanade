@@ -235,6 +235,7 @@ pub fn track<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
             );
         }
         WindowEvent::CloseRequested { .. } => {
+            crate::closing();
             if window.is_minimized().unwrap_or(false) {
                 window.state::<WindowMemory>().0.lock().unwrap().minimized = true;
             }
