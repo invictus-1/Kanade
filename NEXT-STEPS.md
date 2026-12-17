@@ -41,7 +41,7 @@
   - Setup hands its choices to the app through `%LOCALAPPDATA%/app.kanade.player/first-run.json`, read once by the `startup` command; the same command passes a MIDI file Kanade was opened with.
   - Testing without touching the system: `KANADE_SETUP_TEST=1` skips the registry and shortcuts; `KANADE_SETUP_SOURCE=<folder>` installs from a folder instead of a payload. These switches (and `KANADE_SETUP_REMOTE`, `KANADE_SETUP_AUTO`) work only in debug builds or with `cargo build --release -p kanade-setup --features test-switches`; the published setup ignores them.
 
-## Kanade for Android (branch `android`, 2026-12-17; not pushed, not released)
+## Kanade for Android (since 0.6.0, released 2026-12-17)
 
 The same engine and the same page as on Windows; `src/phone.ts` (`isPhone`, `bridge`) marks what differs.
 
@@ -58,8 +58,8 @@ The same engine and the same page as on Windows; `src/phone.ts` (`isPhone`, `bri
 **Tried by hand on 2026-12-17:** everything works, no issues. Headphones, Bluetooth and a MIDI keyboard weren't named.
 
 **A release needs**
-1. The owner's yes, and the owner runs `pwsh -File scripts/make-android-key.ps1` in their own terminal (makes the key in `%USERPROFILE%\.kanade-release`; never open it, keep a copy of it: without it no update can ever be installed over the old app).
-2. A new version number for Windows and Android together (the next would be 0.6.0), then `npm run android -- release` and VirusTotal for the APK.
+1. The owner's yes. The key is in `%USERPROFILE%\.kanade-release` since 0.6.0 (`scripts/make-android-key.ps1`; never open it: without it no update can ever be installed over the old app).
+2. A new version number for Windows and Android together, then `npm run android -- release`, VirusTotal for the APK, and that very APK tried on a phone: play, rest half a minute, play again.
 3. The file on the release page is named `Kanade-<version>.apk` exactly; the phone's update looks for that name and for GitHub's SHA-256.
 
 **How it is made**
