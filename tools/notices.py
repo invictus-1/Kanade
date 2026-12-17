@@ -20,7 +20,7 @@ def add(folder, label):
 
 for crate in (".",):
     meta = json.loads(subprocess.check_output(
-        ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", "x86_64-pc-windows-msvc"], cwd=root / crate))
+        ["cargo", "metadata", "--format-version", "1", "--locked", "--filter-platform", "x86_64-pc-windows-msvc", "--filter-platform", "aarch64-linux-android"], cwd=root / crate))
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     todo, used = [i for i, p in packages.items() if not p["source"]], set()

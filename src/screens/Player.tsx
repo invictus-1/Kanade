@@ -8,6 +8,7 @@ import { KeyNames } from "../KeyNames";
 import { live, useLive, type Live } from "../live";
 import type { NameOptions } from "../noteNames";
 import { NoteNameOptions } from "../NoteNameOptions";
+import { isPhone } from "../phone";
 import { LEVELS, type Hands, type Intensity, type KeyEffect, type Settings, type SongProgress } from "../store";
 import type { PianoState, Toast } from "../App";
 
@@ -281,7 +282,8 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
   // Playing along on a MIDI keyboard isn't input to Windows: without this the screen would go
   // dark in the middle of a song.
   useEffect(() => {
-    if (!active || !playing || !navigator.wakeLock) return;
+    // (On a phone Android keeps the screen on for as long as the player is open.)
+    if (!active || !playing || isPhone || !navigator.wakeLock) return;
     let lock: WakeLockSentinel | null = null, gone = false;
     const hold = () => {
       if (gone || document.visibilityState !== "visible") return;
@@ -454,7 +456,46 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
   const names = useMemo<NameOptions>(() => ({ style: settings.nameStyle, accidentals: settings.accidentals }), [settings.nameStyle, settings.accidentals]);
   const ends = useMemo(() => endsBefore(song.notes), [song]);
 
-  const keyH = Math.round(Math.min(150, Math.max(96, stageH * 0.2)));
+  // On a phone the notes have the whole screen: the bars lie over them, and go while the song plays. A tap on the
+  // notes brings them back for a moment.
+  const [bars, setBars] = useState(true);
+  const barsTimer = useRef(0);
+  const showBars = useCallback((on: boolean) => {
+    clearTimeout(barsTimer.current);
+    setBars(on);
+    if (on) barsTimer.current = window.setTimeout(() => setBars(false), 4000);
+  }, []);
+  // They stay for as long as a finger is on them, and while the note names' panel is open.
+  const [namesOpen, setNamesOpen] = useState(false);
+  const letGoOfBars = useRef<(() => void) | null>(null);
+  const holdBars = useCallback(() => {
+    letGoOfBars.current?.();
+    clearTimeout(barsTimer.current);
+    setBars(true);
+    const done = () => { letGoOfBars.current?.(); showBars(true); };
+    letGoOfBars.current = () => {
+      window.removeEventListener("pointerup", done, true);
+      window.removeEventListener("pointercancel", done, true);
+      letGoOfBars.current = null;
+    };
+    window.addEventListener("pointerup", done, true);
+    window.addEventListener("pointercancel", done, true);
+  }, [showBars]);
+  useEffect(() => () => { clearTimeout(barsTimer.current); letGoOfBars.current?.(); }, []);
+  useEffect(() => { if (isPhone && playing) showBars(true); }, [playing, showBars]);
+  const barsShown = !isPhone || !playing || bars || namesOpen;
+  const tapped = useRef<{ x: number; y: number; at: number } | null>(null);
+  const onStageTap = !isPhone ? undefined : (e: React.PointerEvent) => {
+    if ((e.target as Element).closest(".keys")) return;
+    if (e.type === "pointerdown") tapped.current = { x: e.clientX, y: e.clientY, at: performance.now() };
+    else if (tapped.current) {
+      const t = tapped.current;
+      tapped.current = null;
+      if (playing && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 10 && performance.now() - t.at < 400) showBars(!bars);
+    }
+  };
+
+  const keyH = isPhone ? Math.round(Math.min(170, Math.max(96, stageH * 0.36))) : Math.round(Math.min(150, Math.max(96, stageH * 0.2)));
   const laneH = Math.max(120, stageH - keyH);
   const windowSec = visibleSongSeconds(settings.window, speed);
   // The count sits in its own margin left of the lanes, so it never covers a falling note. The margin stays
@@ -467,8 +508,8 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
   const hardPct = (d.hardestAt / song.duration) * 100;
 
   return (
-    <div className="player">
-      <header className="topbar">
+    <div className={"player" + (barsShown ? "" : " is-clear")}>
+      <header className="topbar" onPointerDownCapture={isPhone ? holdBars : undefined}>
         <div className="topbar-left">
           <button className="back" onClick={onBack} aria-label="Back to the library (Esc)">
             <K.Icon name="chevron-right" size={18} />
@@ -484,7 +525,7 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
           </div>
         </div>
         <div className="topbar-actions">
-          <div className="piano-pick" title={current ? `${current.detail}\n${current.credit}` : undefined}>
+          {isPhone ? (piano.loading ? <span className="piano-state is-loading" aria-live="polite">Getting the piano ready…</span> : null) : <div className="piano-pick" title={current ? `${current.detail}\n${current.credit}` : undefined}>
             <K.SegmentedControl
               size="sm"
               label="Piano"
@@ -495,13 +536,13 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
             <span className={"piano-state" + (piano.loading ? " is-loading" : piano.ready ? " is-ready" : "")} aria-live="polite">
               {piano.loading ? "Loading…" : piano.ready ? "Ready" : ""}
             </span>
-          </div>
+          </div>}
           <K.IconButton icon="heart" label={favourite ? "Remove from favourites" : "Add to favourites"} active={favourite} onClick={onToggleFavourite} />
           <K.IconButton icon="settings" label="Settings" onClick={onSettings} />
         </div>
       </header>
 
-      <main className={"stage" + (countOn ? " has-count" : "")} ref={stageRef}>
+      <main className={"stage" + (countOn ? " has-count" : "")} ref={stageRef} onPointerDownCapture={onStageTap} onPointerUpCapture={onStageTap}>
         {active && cueOn && playing ? <span ref={counter} className="silent-count" style={{ bottom: keyH + 12 }} aria-hidden="true" /> : null}
         <HighwayFrame waiting={lv.waiting}>
           <Highway notes={song.notes} getNow={getNow} from={from} to={to} windowSec={windowSec} height={laneH} labels={settings.labels} labelScale={settings.noteSize / 100} names={names} scrub={scrub} />
@@ -519,7 +560,7 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
         {practising && !playing ? <PracticeHint score={lv.score} bottom={keyH + 18} midiDevice={midiDevice} wait={settings.wait} /> : null}
       </main>
 
-      <footer className="transport kd-transport">
+      <footer className="transport kd-transport" onPointerDownCapture={isPhone ? holdBars : undefined}>
         <Seek active={active} duration={song.duration} getNow={getNow} hardest={d.level >= 3 && hardPct < 100 ? hardPct : null} loop={loop} loopA={loopA} scrub={scrub} />
         <div className="kd-transport-row">
           <div className="time kd-mono">
@@ -544,16 +585,17 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
               </button>
               <button className="tempo-step" aria-label="Faster (])" onClick={() => changeSpeed(speed + 0.05)}>+</button>
             </div>
-            <label className="volume" title="Volume">
+            {/* A phone has keys for it. */}
+            {isPhone ? null : <label className="volume" title="Volume">
               <K.Icon name="volume" size={18} />
               {/* Focus goes back to the song after a drag, so Space and the arrows work again. */}
               <input type="range" min={0} max={100} value={settings.volume} onChange={(e) => update({ volume: +e.target.value })} onPointerUp={(e) => e.currentTarget.blur()} aria-label="Volume" style={{ "--v": settings.volume + "%" } as React.CSSProperties} />
-            </label>
-            <NoteNameOptions settings={settings} update={update} />
+            </label>}
+            <NoteNameOptions settings={settings} update={update} onOpen={isPhone ? setNamesOpen : undefined} />
             <K.IconButton icon="keys" label={settings.fullKeyboard ? "Fit keyboard to the song" : "Show all 88 keys"} active={settings.fullKeyboard} onClick={() => update({ fullKeyboard: !settings.fullKeyboard })} />
           </div>
         </div>
-        <StatusLine lv={lv} audio={audio} midiDevice={midiDevice} credit={current?.credit ?? null} />
+        {isPhone ? null : <StatusLine lv={lv} audio={audio} midiDevice={midiDevice} credit={current?.credit ?? null} />}
       </footer>
     </div>
   );
@@ -603,25 +645,32 @@ const KeyboardStage = memo(function KeyboardStage({ active, counter, notes, ends
   }, [active, counter, notes, ends, practising, takes, speed, getNow, lv]);
   const pressed = useMemo(() => ({ ...songKeys, ...userKeys, ...missKeys }), [songKeys, userKeys, missKeys]);
 
-  const mouseKey = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (mouseKey.current != null) release(mouseKey.current);
-    mouseKey.current = null;
+  /** The key under the mouse, or under each finger. */
+  const touching = useRef(new Map<number, number | null>());
+  const letGo = useCallback((id: number) => {
+    const k = touching.current.get(id);
+    touching.current.delete(id);
+    // Another finger may still hold the same key.
+    if (k != null && ![...touching.current.values()].includes(k)) release(k);
   }, [release]);
+  useEffect(() => {
+    const all = touching.current;
+    return () => [...all.keys()].forEach(letGo);
+  }, [letGo]);
   const onPointer = (e: React.PointerEvent<HTMLDivElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
     const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
     if (e.type === "pointerdown") captureSafely(e);
     if (e.type === "pointerup" || e.type === "pointercancel") {
-      if (mouseKey.current != null) release(mouseKey.current);
-      mouseKey.current = null;
+      letGo(e.pointerId);
       return;
     }
-    if (e.type === "pointermove" && mouseKey.current == null) return;
+    const was = touching.current.get(e.pointerId) ?? null;
+    if (e.type === "pointermove" && was == null) return;
     const k = keyAt(keyMap, x, y);
-    if (k === mouseKey.current) return;
-    if (mouseKey.current != null) release(mouseKey.current);
-    mouseKey.current = k;
+    if (k === was) return;
+    letGo(e.pointerId);
+    touching.current.set(e.pointerId, k);
     if (k != null) press(k, Math.round(48 + Math.min(1, y / (keyMap[k].black ? 0.62 : 1)) * 72));
   };
 
@@ -654,7 +703,7 @@ function PracticeHint({ score, bottom, midiDevice, wait }: { score: Live<Score>;
   if (useLive(score).count > 0) return null;
   return (
     <div className="practice-hint" style={{ bottom }}>
-      {midiDevice ? `Playing on ${midiDevice}.` : "No MIDI keyboard found: use the mouse or keys A–K."} Press Space to start
+      {midiDevice ? `Playing on ${midiDevice}.` : isPhone ? "No MIDI keyboard found: tap the keys." : "No MIDI keyboard found: use the mouse or keys A–K."} {isPhone ? "Press play" : "Press Space"} to start
       {wait ? ": the song waits for each chord." : "."}
     </div>
   );

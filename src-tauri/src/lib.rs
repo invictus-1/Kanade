@@ -10,9 +10,15 @@ mod library;
 mod midi_input;
 mod problem_list;
 mod problems;
-mod update;
-mod window;
 mod watch;
+#[cfg(windows)]
+mod update;
+#[cfg(windows)]
+mod window;
+#[cfg(not(windows))]
+mod phone;
+#[cfg(not(windows))]
+use phone::{update, window};
 
 use kanade_engine::{midi, Command, Engine, Hand, Practice, Song};
 use problem_list::Problem;
@@ -22,7 +28,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
-use tauri::{Emitter, Manager, State};
+#[cfg(windows)]
+use tauri::Emitter;
+use tauri::{Manager, State};
 
 /// A piano Kanade can load. Paths are relative to the instruments folder.
 struct InstrumentDef {
@@ -33,6 +41,17 @@ struct InstrumentDef {
     sfz: &'static str,
 }
 
+/// The phone's: the Accurate-Salamander made smaller (tools/make_phone_piano.py), in the app itself.
+#[cfg(not(windows))]
+const INSTRUMENTS: &[InstrumentDef] = &[InstrumentDef {
+    id: "accurate-salamander",
+    name: "Accurate-Salamander",
+    detail: "Yamaha C5, remastered and retuned · 8 layers",
+    credit: "Accurate-Salamander Project (Chisato Yamauchi), from Salamander Grand by Alexander Holm · CC BY 3.0, made smaller for phones",
+    sfz: "piano/piano.sfz",
+}];
+
+#[cfg(windows)]
 const INSTRUMENTS: &[InstrumentDef] = &[
     InstrumentDef {
         id: "accurate-salamander",
@@ -77,6 +96,7 @@ impl AppState {
     }
 }
 
+#[cfg(windows)]
 /// Looks for a folder next to the executable. Debug builds also try the working directory
 /// and walk up a few levels, so they work from `target/debug` during development.
 fn find_dir(name: &str, env: &str) -> Option<PathBuf> {
@@ -117,7 +137,8 @@ fn instruments(state: State<AppState>) -> Vec<InstrumentDto> {
             name: d.name.into(),
             detail: d.detail.into(),
             credit: d.credit.into(),
-            available: state.instruments_dir.as_ref().map(|dir| dir.join(d.sfz).is_file()).unwrap_or(false),
+            // On a phone it is always there: the first start takes it out of the app, and loading waits for that.
+            available: cfg!(not(windows)) || state.instruments_dir.as_ref().map(|dir| dir.join(d.sfz).is_file()).unwrap_or(false),
         })
         .collect();
     if !list.iter().any(|i| i.available) {
@@ -140,6 +161,8 @@ async fn load_instrument(state: State<'_, AppState>, id: String) -> Result<Optio
     let dir = state.instruments_dir.clone().ok_or("The instruments folder was not found")?;
     let engine = state.engine()?.clone();
     let path = dir.join(def.sfz);
+    #[cfg(not(windows))]
+    phone::piano_there(&dir).await.inspect_err(|_| note(Problem::PianoMissing, Detail::None))?;
     if !path.is_file() {
         note(Problem::PianoMissing, Detail::None);
     }
@@ -527,6 +550,7 @@ fn midi_arg(args: impl Iterator<Item = String>, cwd: Option<&Path>) -> Option<St
     })
 }
 
+#[cfg(windows)]
 #[link(name = "user32")]
 extern "system" {
     fn PeekMessageW(msg: *mut std::ffi::c_void, window: *mut std::ffi::c_void, first: u32, last: u32, remove: u32) -> i32;
@@ -534,20 +558,24 @@ extern "system" {
     fn GetMessageTime() -> i32;
 }
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn GetTickCount() -> u32;
 }
 
+#[cfg(windows)]
 /// The last start that reached this Kanade, and when. One that came after Kanade was asked to close
 /// would go with it, so Kanade opens again for it once it has closed.
 static AGAIN: Mutex<Option<(u32, Vec<String>, String)>> = Mutex::new(None);
 
+#[cfg(windows)]
 /// Whether a start came before the close. The clock starts over every 49 days.
 fn came_before(start: u32, close: u32) -> bool {
     (start.wrapping_sub(close) as i32) < 0
 }
 
+#[cfg(windows)]
 /// Kanade was asked to close. When it's busy, Windows hands it a later start before this, so what
 /// counts is when the close was asked for.
 pub fn closing() {
@@ -558,14 +586,16 @@ pub fn closing() {
     }
     CLOSING.store(true, Ordering::SeqCst);
 }
+#[cfg(windows)]
 static CLOSING: AtomicBool = AtomicBool::new(false);
 
+#[cfg(windows)]
 fn keep_start(args: &[String], cwd: &str) {
     let now = unsafe { GetTickCount() };
     *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, args.to_vec(), cwd.to_string()));
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 #[test]
 fn a_start_before_the_close_stays_closed() {
     assert!(came_before(100, 101));
@@ -575,6 +605,7 @@ fn a_start_before_the_close_stays_closed() {
     assert!(!came_before(3, u32::MAX));
 }
 
+#[cfg(windows)]
 /// Takes in what is already on its way, then lets go of "Kanade is running": a later start opens
 /// its own Kanade.
 fn stop_taking_starts(app: &tauri::AppHandle) {
@@ -584,6 +615,7 @@ fn stop_taking_starts(app: &tauri::AppHandle) {
     tauri_plugin_single_instance::destroy(app);
 }
 
+#[cfg(windows)]
 fn open_again() {
     // Closing for an update or with Windows isn't the window's close button.
     if !CLOSING.load(Ordering::SeqCst) {
@@ -601,6 +633,7 @@ fn open_again() {
     }
 }
 
+#[cfg(windows)]
 /// Opening a MIDI file from Explorer while Kanade runs starts a second copy; the
 /// single-instance plugin closes it and hands its arguments here. The window comes to the
 /// front, and the file reaches the page as if it had been dropped on the window, which the
@@ -684,10 +717,26 @@ fn page_problem(whole: bool, line: u32, column: u32) {
     note(if whole { Problem::Screen } else { Problem::Page }, Detail::Page(line, column));
 }
 
+/// On a phone only Kanade's own page may be shown, as whatever is shown can reach the songs and the updates.
+/// Pages on GitHub open in the phone's browser.
+#[cfg(any(target_os = "android", test))]
+fn own_page(url: &tauri::Url) -> bool {
+    url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && matches!(url.path(), "/" | "/index.html")
+        && matches!((url.scheme(), url.host_str()), ("http" | "https", Some("tauri.localhost")) | ("tauri", Some("localhost")))
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        // First, so a second copy hands over and exits before setting anything else up.
-        .plugin(tauri_plugin_single_instance::init(second_instance))
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry>::new("own-page").on_navigation(|_, url| own_page(url)).build());
+    // First, so a second copy hands over and exits before setting anything else up.
+    #[cfg(windows)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(second_instance));
+    builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             // First, so whatever fails from here on is noted.
@@ -707,11 +756,16 @@ pub fn run() {
                 let _ = std::fs::remove_file(dir.join("library-v1.json"));
             }
             let file = cache_dir.map(|d| d.join("library-v2.json"));
+            #[cfg(windows)]
+            let (instruments_dir, songs_dir) = (find_dir("instruments", "KANADE_INSTRUMENTS"), find_dir("songs", "KANADE_SONGS"));
+            // The phone's songs, the one that comes with Kanade included, are one folder: the page names it (Files.kt).
+            #[cfg(not(windows))]
+            let (instruments_dir, songs_dir) = (app.path().app_data_dir().ok().map(|d| d.join("files")), None);
             app.manage(AppState {
                 engine,
                 engine_error,
-                instruments_dir: find_dir("instruments", "KANADE_INSTRUMENTS"),
-                songs_dir: find_dir("songs", "KANADE_SONGS"),
+                instruments_dir,
+                songs_dir,
                 current_instrument: Mutex::new(None),
                 piano_wish: Arc::default(),
                 library: Arc::new(Mutex::new(library::Cache::new(file))),
@@ -721,7 +775,14 @@ pub fn run() {
             });
             let state = app.state::<AppState>();
             *state.midi_in.lock().unwrap() = Some(midi_input::MidiIn::start(app.handle().clone(), state.engine.clone()));
+            // Only now, with everything there: on Android the page runs beside this, and what it asks before the
+            // state is there is refused. It asked for the piano and the songs once, and never got them.
+            #[cfg(not(windows))]
+            if let Some(main) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?.build()?;
+            }
             // The window starts hidden; it's shown once its size and place are back.
+            #[cfg(windows)]
             if let Some(main) = app.get_webview_window("main") {
                 window::restore(&main);
             }
@@ -769,15 +830,33 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while running Kanade")
-        .run(|app, event| {
+        .run(|_app, event| {
             // Closing for an update doesn't pass through the window's close button.
             if let tauri::RunEvent::Exit = event {
                 // First, while this is still the only copy: a new one would take a sign that's left
                 // for a crash.
-                window::save(app);
+                #[cfg(windows)]
+                window::save(_app);
                 problems::finish();
-                stop_taking_starts(app);
-                open_again();
+                #[cfg(windows)]
+                {
+                    stop_taking_starts(_app);
+                    open_again();
+                }
             }
         });
+}
+
+#[cfg(test)]
+mod phone_page {
+    #[test]
+    fn only_the_own_page_is_shown() {
+        let own = |s: &str| super::own_page(&tauri::Url::parse(s).unwrap());
+        for right in ["http://tauri.localhost/", "https://tauri.localhost/index.html", "http://tauri.localhost/?a=b"] {
+            assert!(own(right), "{right}");
+        }
+        for wrong in ["https://example.org/", "https://tauri.localhost.example.org/", "http://tauri.localhost:1234/", "https://tauri.localhost/else", "https://a@tauri.localhost/", "data:text/html,Hi"] {
+            assert!(!own(wrong), "{wrong}");
+        }
+    }
 }

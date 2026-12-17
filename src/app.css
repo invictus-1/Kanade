@@ -86,7 +86,7 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .recent-card { display: flex; flex-direction: column; gap: 2px; width: 188px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--surface) 75%, transparent); backdrop-filter: blur(6px); cursor: pointer; text-align: left; animation: kd-rise-in 600ms var(--ease-glide) both; transition: border-color var(--dur-quick) var(--ease-quick), transform var(--dur-smooth) var(--ease-spring); }
 .recent-card:hover { border-color: var(--gold); transform: translateY(-2px); }
 .recent-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.recent-meta { display: flex; gap: 8px; font-size: 12px; min-width: 0; }
+.recent-meta { align-self: stretch; display: flex; gap: 8px; font-size: 12px; min-width: 0; }
 .recent-sub { color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .home-foot { position: relative; z-index: 1; display: flex; gap: var(--space-5); padding: var(--space-4) clamp(40px, 8vw, 128px); font-size: 12px; animation: kd-fade-in 1000ms 600ms both; }
 
@@ -370,6 +370,8 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .kd-iconbtn:disabled { opacity: 0.4; cursor: default; transform: none; box-shadow: none; }
 .transport { border-radius: var(--radius-lg); }
 .kd-seek-track { position: relative; }
+/* A finger on it moves the music, not the page. */
+.kd-seek { touch-action: none; }
 /* The track thickens on hover without changing the footer's height: a growing footer would
    shrink the stage and make the notes jump and flicker while it animated. */
 .transport .kd-seek-track { transition: height var(--dur-quick) var(--ease-quick), margin var(--dur-quick) var(--ease-quick); }
@@ -466,3 +468,134 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .crash-actions { display: flex; gap: var(--space-2); margin-top: var(--space-3); }
 .crash-actions button { height: 36px; padding: 0 16px; border: 1px solid var(--line-strong); border-radius: var(--radius-pill); background: var(--surface); color: var(--ink); font-weight: 600; cursor: pointer; }
 .crash-actions button.is-primary { background: var(--gold); border-color: var(--gold); color: var(--on-gold); }
+
+/* ---------- the phone ----------
+   Upright for the menu, the library and the settings; the player lies on its side. --in-t/r/b/l is the room the
+   camera and the system's bars take (src/phone.ts). */
+.is-phone { --in-t: 0px; --in-r: 0px; --in-b: 0px; --in-l: 0px; }
+.is-phone body { -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; overscroll-behavior: none; }
+.is-phone .kd-iconbtn { width: 44px; height: 44px; }
+.is-phone .kd-iconbtn-sm { width: 40px; height: 40px; }
+.is-phone .back { height: 44px; }
+.is-phone .home-main { padding: calc(var(--in-t) + 24px) calc(var(--in-r) + 24px) calc(var(--in-b) + 24px) calc(var(--in-l) + 24px); max-width: none; gap: var(--space-6); box-sizing: border-box; min-width: 0; }
+.is-phone .home-backdrop { inset: 0; -webkit-mask-image: linear-gradient(to bottom, transparent, #000 45%); mask-image: linear-gradient(to bottom, transparent, #000 45%); -webkit-mask-composite: source-over; mask-composite: add; }
+.is-phone .home-hw { opacity: 0.42; }
+.is-phone .home-name { font-size: clamp(56px, 20vw, 88px); }
+.is-phone .home-item { flex-direction: column; align-items: flex-start; gap: 0; max-width: 100%; }
+.is-phone .home-item .home-item-label { color: var(--ink); font-size: 38px; line-height: 44px; transform: none; }
+.is-phone .home-item .home-item-hint { opacity: 1; transform: none; color: var(--ink-muted); max-width: calc(100vw - 48px); }
+.is-phone .home-item::after { display: none; }
+.is-phone .home-recent-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.is-phone .recent-card { width: auto; min-width: 0; backdrop-filter: none; }
+
+.is-phone .library, .is-phone .settings { padding: calc(var(--in-t) + 8px) calc(var(--in-r) + 12px) 0 calc(var(--in-l) + 12px); grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.is-phone .lib-top { grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-2); }
+.is-phone .lib-heading { font-size: 26px; line-height: 30px; }
+.is-phone .lib-search { grid-column: 1 / -1; grid-row: 2; width: 100%; }
+.is-phone .lib-search input { font-size: 16px; height: 44px; padding-right: 12px; }
+.is-phone .lib-search .kd-kbd, .is-phone .lib-search kbd { display: none; }
+.is-phone .lib-actions { gap: 0; }
+.is-phone .lib-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: var(--space-2); }
+.is-phone .side-resize, .is-phone .side-head, .is-phone .side-tree { display: none; }
+.is-phone .lib-side, .is-phone .set-nav { flex-direction: row; gap: 6px; overflow-x: auto; overflow-y: hidden; padding: 2px 0; scrollbar-width: none; margin: 0 -12px; padding-inline: 12px; }
+.is-phone .lib-side::-webkit-scrollbar, .is-phone .set-nav::-webkit-scrollbar { display: none; }
+.is-phone .lib-side .side-item, .is-phone .set-nav .side-item { width: auto; flex: none; height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--radius-pill); gap: 8px; }
+.is-phone .lib-main-head { align-items: stretch; flex-direction: column; gap: var(--space-2); padding-inline: 0; }
+.is-phone .lib-title { font-size: 28px; line-height: 32px; }
+.is-phone .crumbs { font-size: 14px; flex-wrap: wrap; }
+.is-phone .crumbs button { padding: 6px 0; }
+.is-phone .lib-tools { justify-content: flex-start; gap: var(--space-2); }
+.is-phone .sort-ctl button, .is-phone .level-filter button { height: 34px; }
+.is-phone .level-filter .lvl-dot { width: 34px; }
+.is-phone .lib-scroll { padding: var(--space-2) 0 calc(var(--in-b) + var(--space-5)); scroll-behavior: auto; }
+.is-phone .folder-grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.is-phone .folder-spread { display: none; }
+.is-phone .folder-name { padding-right: 0; }
+.is-phone .song-row { grid-template-columns: 40px minmax(0, 1fr) auto 44px; gap: 10px; padding: 4px 0; touch-action: manipulation; }
+.is-phone .song-row .row-level, .is-phone .song-row .pmark:not(.is-mastered):not(.is-ring) { display: none; }
+.is-phone .song-row .pmark { position: absolute; right: 46px; top: 4px; transform: scale(0.7); }
+.is-phone .song-row .row-len { grid-column: 3; }
+.is-phone .song-row .row-fav { grid-column: 4; width: 44px; height: 44px; opacity: 1; }
+.is-phone .row-play { width: 40px; height: 40px; background: var(--gold-soft); color: var(--gold-ink); }
+.is-phone .song-row.is-sel { background: none; box-shadow: none; }
+.is-phone .song-row.is-sel::before { display: none; }
+
+/* A song's details, over the list. */
+.is-phone .sheet-shade { position: fixed; inset: 0; z-index: 20; background: rgb(0 0 0 / 0.55); animation: kd-fade-in var(--dur-smooth) both; }
+.is-phone .lib-detail { position: fixed; left: 0; right: 0; bottom: 0; z-index: 21; max-height: 82vh; box-sizing: border-box; padding: var(--space-5) calc(var(--in-r) + 20px) calc(var(--in-b) + 20px) calc(var(--in-l) + 20px); border: 1px solid var(--line); border-bottom: 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: var(--bg); box-shadow: var(--shadow-lg); overscroll-behavior: contain; animation: sheet-in var(--dur-glide) var(--ease-glide) both; }
+@keyframes sheet-in { from { transform: translateY(40%); opacity: 0; } }
+.is-phone .aspect { cursor: default; }
+.confirm { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); font-weight: 600; }
+.add-menu { position: relative; }
+.add-pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; display: flex; flex-direction: column; min-width: 210px; padding: 6px; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface-raised); box-shadow: var(--shadow-lg); animation: kd-rise-in var(--dur-quick) var(--ease-quick) both; }
+.add-pop button { display: flex; align-items: center; gap: 12px; height: 48px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--ink); font-weight: 600; text-align: left; }
+.add-pop button:active { background: var(--gold-soft); }
+.is-phone .welcome { padding-bottom: calc(var(--in-b) + var(--space-5)); }
+.is-phone .welcome-title { font-size: 36px; line-height: 42px; }
+
+.is-phone .set-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: var(--space-4); }
+.is-phone .set-content { padding-right: 0; overflow-x: hidden; }
+.is-phone .set-page { padding-bottom: calc(var(--in-b) + var(--space-6)); }
+.is-phone .theme-grid { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); }
+.is-phone .shortcuts { grid-template-columns: minmax(0, 1fr); }
+.is-phone .upd-status { flex-wrap: wrap; }
+.is-phone .set-page .kd-toggle, .is-phone .set-page .kd-slider { min-width: 0; max-width: 100%; }
+.is-phone .set-inline > * { max-width: 100%; overflow-x: auto; }
+
+/* Held sideways there is little height: the places go to the left, and a song's details to the right. */
+@media (max-height: 520px) and (orientation: landscape) {
+  .is-phone .library { gap: 4px; }
+  .is-phone .lib-top { grid-template-columns: auto minmax(0, 1fr) auto; min-height: 48px; }
+  .is-phone .library .lib-heading { display: none; }
+  .is-phone .lib-search { grid-column: 2; grid-row: 1; }
+  .is-phone .library .lib-actions { grid-column: 3; }
+  .is-phone .lib-body, .is-phone .set-body { grid-template-columns: 190px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--space-4); }
+  .is-phone .lib-side, .is-phone .set-nav { flex-direction: column; overflow: hidden auto; margin: 0; padding: 0 0 calc(var(--in-b) + 8px); }
+  .is-phone .lib-side .side-item, .is-phone .set-nav .side-item { width: 100%; border-color: transparent; }
+  .is-phone .lib-main-head { flex-direction: row; align-items: center; justify-content: space-between; padding-bottom: 6px; }
+  .is-phone .lib-title { font-size: 22px; line-height: 26px; }
+  .is-phone .lib-count { display: none; }
+  .is-phone .lib-detail { left: auto; top: 0; width: min(440px, 60vw); max-height: none; padding-top: calc(var(--in-t) + 16px); padding-left: 20px; border: 0; border-left: 1px solid var(--line); border-radius: 0; animation-name: sheet-in-side; }
+  .is-phone .home-main { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: var(--space-3) var(--space-6); padding-block: calc(var(--in-t) + 12px) calc(var(--in-b) + 12px); }
+  .is-phone .home-name { font-size: 64px; }
+  .is-phone .home-recent { grid-column: 1 / -1; }
+  .is-phone .home-recent-row { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@keyframes sheet-in-side { from { transform: translateX(40%); opacity: 0; } }
+/* A tablet, upright: the same, not stretched from edge to edge. */
+@media (min-width: 700px) and (min-height: 521px) {
+  .is-phone .lib-detail { left: 50%; right: auto; width: 620px; margin-left: -310px; }
+  .is-phone .home-main { padding-inline: 12vw; }
+}
+
+/* The notes and the keys have the whole screen; the bars lie over them and slide away. */
+.is-phone .player { position: relative; display: block; padding: 0; background: var(--lane); }
+.is-phone .stage { position: absolute; inset: 0 var(--in-r) var(--in-b) var(--in-l); }
+.is-phone .hw { border: 0; border-radius: 0; box-shadow: none; }
+.is-phone .topbar, .is-phone .transport { position: absolute; left: 0; right: 0; z-index: 6; box-sizing: border-box; border: 0; border-radius: 0; transition: transform var(--dur-smooth) var(--ease-glide), opacity var(--dur-smooth); }
+.is-phone .topbar { top: 0; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3); height: calc(var(--in-t) + 48px); padding: var(--in-t) calc(var(--in-r) + 10px) 0 calc(var(--in-l) + 10px); background: color-mix(in srgb, var(--surface) 94%, transparent); border-bottom: 1px solid var(--line); }
+.is-phone .topbar .back span { display: none; }
+.is-phone .topbar .back { padding: 0 10px; }
+.is-phone .song-title { font-size: 17px; line-height: 21px; }
+.is-phone .song-sub { font-size: 11px; line-height: 14px; margin: 0; }
+.is-phone .transport { top: calc(var(--in-t) + 48px); gap: 0; padding: 2px calc(var(--in-r) + 14px) 4px calc(var(--in-l) + 14px); background: color-mix(in srgb, var(--surface) 94%, transparent); border-bottom: 1px solid var(--line); box-shadow: var(--shadow-md); animation: none; }
+.is-phone .player.is-clear .topbar, .is-phone .player.is-clear .transport { transform: translateY(-110px); opacity: 0; pointer-events: none; }
+.is-phone .transport .kd-transport-row { grid-template-columns: auto auto minmax(0, 1fr); gap: 6px; }
+.is-phone .transport .kd-iconbtn { width: 40px; height: 40px; }
+.is-phone .kd-transport-controls { gap: 2px; }
+.is-phone .kd-transport-right { gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; justify-content: flex-start; }
+.is-phone .kd-transport-right > * { flex: none; }
+.is-phone .kd-transport-right .kd-seg button { padding-inline: 8px; }
+.is-phone .kd-transport-right .kd-tempo { padding-inline: 8px; }
+.is-phone .kd-transport-right > :first-child { margin-left: auto; }
+.is-phone .kd-transport-right::-webkit-scrollbar { display: none; }
+.is-phone .tempo-step { width: 36px; height: 40px; font-size: 18px; }
+.is-phone .practice-group { padding-right: 4px; margin-right: 0; }
+.is-phone .nn-pop { position: fixed; right: calc(var(--in-r) + 12px); top: calc(var(--in-t) + 8px); bottom: auto; width: 320px; max-height: calc(100vh - 16px); overflow: auto; box-sizing: border-box; }
+.is-phone .hud-wrap { top: calc(var(--in-t) + 8px); right: calc(var(--in-r) + 8px); transform: scale(0.75); transform-origin: top right; transition: top var(--dur-smooth) var(--ease-glide); }
+.is-phone .player:not(.is-clear) .hud-wrap { top: calc(var(--in-t) + 116px); }
+.is-phone .waiting, .is-phone .practice-hint { font-size: 12px; padding: 6px 12px; }
+
+.is-phone .toasts { left: calc(var(--in-l) + 12px); right: calc(var(--in-r) + 12px); bottom: calc(var(--in-b) + 16px); align-items: center; }
+.is-phone .kd-toast { width: min(420px, calc(100vw - 24px)); }
+.is-phone .crash { padding: calc(var(--in-t) + 24px) 24px; }

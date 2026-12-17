@@ -4,6 +4,9 @@
 use std::path::PathBuf;
 
 fn main() {
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        return android();
+    }
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let build = std::env::var("KANADE_SFIZZ_BUILD")
         .map(PathBuf::from)
@@ -30,4 +33,17 @@ fn main() {
             }
         }
     }
+}
+
+/// scripts/android.mjs builds sfizz with Android's compiler first and puts it in the app; here it is only linked.
+fn android() {
+    println!("cargo:rerun-if-env-changed=KANADE_SFIZZ_ANDROID");
+    let abi = match std::env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
+        "aarch64" => "arm64-v8a",
+        "x86_64" => "x86_64",
+        other => panic!("Kanade for Android isn't built for {other}"),
+    };
+    let dir = std::env::var("KANADE_SFIZZ_ANDROID").map(PathBuf::from).expect("build the Android app with `npm run android`").join(abi);
+    assert!(dir.join("libsfizz.so").is_file(), "no libsfizz.so in {}", dir.display());
+    println!("cargo:rustc-link-search=native={}", dir.display());
 }

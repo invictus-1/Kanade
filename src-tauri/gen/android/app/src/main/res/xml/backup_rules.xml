@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Songs and progress may go into Android's own backup; the piano comes with the app, and the list of problems never
+     leaves the phone (up to Android 11). -->
+<full-backup-content>
+    <exclude domain="file" path="piano" />
+    <exclude domain="file" path="piano.part" />
+    <exclude domain="file" path="piano-full" />
+    <exclude domain="root" path="Problems" />
+</full-backup-content>

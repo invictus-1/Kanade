@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { K } from "../ds";
 import { engine, inTauri, type Difficulty, type FolderSuggestion, type Library as LibraryData, type Song, type SongInfo } from "../engine";
 import { fmtTime, noteName } from "../keys";
+import { bridge, isPhone } from "../phone";
 import { live, useLive, type Live } from "../live";
 import { fmtDuration, LEVELS, useStored, type ProgressMap, type Recent, type SongProgress } from "../store";
 import type { Toast } from "../App";
@@ -54,6 +55,8 @@ interface Props {
   onToggleFavourite: (path: string) => void;
   onSettings: () => void;
   onAddFolders: (paths: string[]) => void;
+  /** On a phone: takes a song or a folder out of Kanade. */
+  onRemove?: (path: string) => void;
   toast: Toast;
 }
 
@@ -92,7 +95,7 @@ const findNode = (tree: FolderNode[], root: string, folder: string): FolderNode 
 /** Case- and accent-insensitive text for search. */
 const fold = (s: string) => s.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
-export function Library({ active, library, scanning, folders, suggestions, favourites, recents, progress, current, view, setView, onBack, onOpen: openSong, onToggleFavourite, onSettings, onAddFolders, toast }: Props) {
+export function Library({ active, library, scanning, folders, suggestions, favourites, recents, progress, current, view, setView, onBack, onOpen: openSong, onToggleFavourite, onSettings, onAddFolders, onRemove, toast }: Props) {
   const { scope, query, sort, level, open: open_ } = view;
   // Typing stays quick in a big library: the list catches up with the search a moment later.
   const q = useDeferredValue(query);
@@ -102,6 +105,17 @@ export function Library({ active, library, scanning, folders, suggestions, favou
     setView((old) => ({ ...old, [k]: typeof v === "function" ? (v as (o: LibraryView[K]) => LibraryView[K])(old[k]) : v }));
   const setScope = field("scope"), setQuery = field("query"), setLevel = field("level"), setOpen = field("open");
   const select = useCallback((path: string) => setView((v) => ({ ...v, selected: path })), [setView]);
+  /** On a phone the details of a song come up over the list when it's tapped. */
+  const [sheet, setSheet] = useState(false);
+  const pick = useCallback((path: string) => {
+    select(path);
+    if (isPhone) setSheet(true);
+  }, [select]);
+  const stopRef = useRef(() => {});
+  const closeSheet = useCallback(() => {
+    setSheet(false);
+    stopRef.current();
+  }, []);
   const searchRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -182,6 +196,7 @@ export function Library({ active, library, scanning, folders, suggestions, favou
     setPreview(null);
     engine.pause().catch(() => {});
   }, []);
+  stopRef.current = stopPreview;
   const startPreview = useCallback(async (path: string, at?: number) => {
     const mine = ++gen.current;
     const stale = () => mine !== gen.current;
@@ -285,6 +300,7 @@ export function Library({ active, library, scanning, folders, suggestions, favou
       if ((e.ctrlKey && e.code === "KeyF") || (e.key === "/" && !inSearch)) return e.preventDefault(), searchRef.current?.focus();
       if (e.code === "Escape") {
         e.preventDefault();
+        if (sheet) return closeSheet();
         if (query) return setQuery("");
         if (inSearch) return searchRef.current?.blur();
         if (scope.kind === "folder" && scope.folder) return setScope({ ...scope, folder: scope.folder.split("/").slice(0, -1).join("/") });
@@ -303,7 +319,7 @@ export function Library({ active, library, scanning, folders, suggestions, favou
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [active, query, scope, selected, moveSel, onBack, onOpen, startPreview, stopPreview]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, query, scope, selected, sheet, closeSheet, moveSel, onBack, onOpen, startPreview, stopPreview]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const openFolder = (root: string, folder: string) => {
     setQuery("");
@@ -358,16 +374,18 @@ export function Library({ active, library, scanning, folders, suggestions, favou
         </button>
         <h1 className="lib-heading">Library</h1>
         <div className="lib-search">
-          <K.SearchField id="lib-search-input" placeholder="Search titles, original titles and folders" value={query} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value)} shortcut="/" label="Search the library" />
+          <K.SearchField id="lib-search-input" placeholder={isPhone ? "Search songs and folders" : "Search titles, original titles and folders"} value={query} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value)} shortcut="/" label="Search the library" />
         </div>
         <div className="lib-actions">
-          <K.Button variant="ghost" size="sm" icon="import" onClick={openFile}>Open file</K.Button>
+          {isPhone ? <AddMenu /> : <K.Button variant="ghost" size="sm" icon="import" onClick={openFile}>Open file</K.Button>}
           <K.IconButton icon="settings" label="Library settings" onClick={onSettings} />
         </div>
       </header>
 
       {empty ? (
         <Welcome suggestions={suggestions} onAdd={onAddFolders} onChoose={addFolder} />
+      ) : isPhone && library && !library.songs.length ? (
+        <PhoneWelcome />
       ) : (
         <div className="lib-body" style={{ "--side-w": sideW + "px" } as React.CSSProperties}>
           <div
@@ -381,6 +399,9 @@ export function Library({ active, library, scanning, folders, suggestions, favou
             <SideItem icon="library" label="All songs" count={library?.songs.length} on={!searching && scope.kind === "all"} onClick={() => { setQuery(""); setScope({ kind: "all" }); }} />
             <SideItem icon="hourglass" label="Recently played" count={recents.filter((r) => byPath.has(r.path)).length} on={!searching && scope.kind === "recent"} onClick={() => { setQuery(""); setScope({ kind: "recent" }); }} />
             <SideItem icon="heart" label="Favourites" count={favourites.filter((p) => byPath.has(p)).length} on={!searching && scope.kind === "fav"} onClick={() => { setQuery(""); setScope({ kind: "fav" }); }} />
+            {isPhone && tree[0]?.children.length ? (
+              <SideItem icon="folder" label="Folders" on={!searching && scope.kind === "folder"} onClick={() => openFolder(tree[0].root, "")} />
+            ) : null}
             <div className="side-head">
               <span className="kd-label">Folders</span>
               <button className="side-add" onClick={addFolder} aria-label="Add a folder"><K.Icon name="plus" size={16} /></button>
@@ -413,6 +434,15 @@ export function Library({ active, library, scanning, folders, suggestions, favou
                 </div>
               </div>
               <div className="lib-tools">
+                {onRemove && scope.kind === "folder" && scope.folder && node && !searching ? (
+                  <Confirm
+                    key={scope.folder} label="Remove folder" ask={`Remove ${node.count} ${node.count === 1 ? "song" : "songs"}?`}
+                    onYes={() => {
+                      onRemove(scope.root + "/" + scope.folder);
+                      openFolder(scope.root, scope.folder.split("/").slice(0, -1).join("/"));
+                    }}
+                  />
+                ) : null}
                 {node?.children.length && !searching ? (
                   <K.SegmentedControl size="sm" label="Show" value={flat ? "all" : "folders"} onChange={(v: string) => setView((o) => ({ ...o, flat: v === "all" }))}
                     options={[{ value: "folders", label: "Folders" }, { value: "all", label: "All songs" }]} />
@@ -444,7 +474,7 @@ export function Library({ active, library, scanning, folders, suggestions, favou
               {songs.length ? (
                 <SongList
                   songs={songs} scroller={scrollRef} selected={selected} reveal={reveal} current={current} listening={preview?.path ?? null} favourites={favSet}
-                  showFolder={showFolder} progress={progress} animate={animate} onSelect={select} onOpen={onOpen} onFavourite={onToggleFavourite}
+                  showFolder={showFolder} progress={progress} animate={animate} onSelect={pick} onOpen={onOpen} onFavourite={onToggleFavourite}
                 />
               ) : !subfolders.length ? (
                 <div className="lib-empty kd-muted">
@@ -454,8 +484,12 @@ export function Library({ active, library, scanning, folders, suggestions, favou
             </div>
           </section>
 
-          <Detail song={sel} progress={sel ? progress[sel.path] : undefined} favourite={!!sel && favSet.has(sel.path)} onOpen={onOpen} onFavourite={onToggleFavourite}
-            playhead={preview && sel && preview.path === sel.path ? previewAt : null} onListen={startPreview} onStopListening={stopPreview} />
+          {sheet ? <div className="sheet-shade" onClick={closeSheet} /> : null}
+          {!isPhone || sheet ? (
+            <Detail song={sel} progress={sel ? progress[sel.path] : undefined} favourite={!!sel && favSet.has(sel.path)} onOpen={onOpen} onFavourite={onToggleFavourite}
+              playhead={preview && sel && preview.path === sel.path ? previewAt : null} onListen={startPreview} onStopListening={stopPreview}
+              onRemove={onRemove && sel ? () => { closeSheet(); onRemove(sel.path); } : undefined} />
+          ) : null}
         </div>
       )}
     </div>
@@ -471,7 +505,7 @@ function crumbsFor(tree: FolderNode[], root: string, folder: string) {
   return out;
 }
 
-function SideItem({ icon, label, count, on, onClick }: { icon: "library" | "hourglass" | "heart"; label: string; count?: number; on: boolean; onClick: () => void }) {
+function SideItem({ icon, label, count, on, onClick }: { icon: "library" | "hourglass" | "heart" | "folder"; label: string; count?: number; on: boolean; onClick: () => void }) {
   return (
     <button className={"side-item" + (on ? " is-on" : "")} onClick={onClick} aria-current={on || undefined}>
       <K.Icon name={icon} size={18} />
@@ -707,10 +741,11 @@ const ASPECTS: { key: keyof Difficulty; label: string; about: string }[] = [
 
 const INTERVALS = ["unison", "minor 2nd", "2nd", "minor 3rd", "3rd", "4th", "tritone", "5th", "minor 6th", "6th", "minor 7th", "7th", "octave", "minor 9th", "9th", "minor 10th", "10th"];
 
-function Detail({ song, progress, favourite, onOpen, onFavourite, playhead, onListen, onStopListening }: {
+function Detail({ song, progress, favourite, onOpen, onFavourite, playhead, onListen, onStopListening, onRemove }: {
   song: SongInfo | null; progress?: SongProgress; favourite: boolean; onOpen: (path: string, at?: number, loop?: [number, number]) => void; onFavourite: (path: string) => void;
   /** Where the preview of this song is, while it plays. */
   playhead: Live<number> | null; onListen: (path: string, at?: number) => void; onStopListening: () => void;
+  onRemove?: () => void;
 }) {
   const preview = !!playhead;
   const [full, setFull] = useState<Song | null>(null);
@@ -795,6 +830,7 @@ function Detail({ song, progress, favourite, onOpen, onFavourite, playhead, onLi
           <div><dt>Range</dt><dd className="kd-mono">{noteName(song.low)}–{noteName(song.high)}</dd></div>
           <div className="wide"><dt>Hands</dt><dd>{song.handsFromFile ? "From the file's parts" : "Split at middle C"}</dd></div>
         </dl>
+        {onRemove ? <Confirm label="Remove from Kanade" ask="Really remove it?" onYes={onRemove} /> : null}
       </div>
     </aside>
   );
@@ -848,7 +884,7 @@ function Roll({ song, info, playhead, onPick }: { song: Song | null; info: SongI
   return (
     <div
       className={"roll" + (song ? " is-ready" : "")}
-      title="Click to listen from here"
+      title={isPhone ? undefined : "Click to listen from here"}
       onClick={(e) => {
         const r = e.currentTarget.getBoundingClientRect();
         onPick(Math.max(0, ((e.clientX - r.left) / r.width) * info.duration));
@@ -865,6 +901,73 @@ function Roll({ song, info, playhead, onPick }: { song: Song | null; info: SongI
 function RollHead({ at, duration }: { at: Live<number>; duration: number }) {
   const t = useLive(at);
   return <span className="roll-head" style={{ left: (Math.max(0, t) / Math.max(1, duration)) * 100 + "%" }} />;
+}
+
+/** A button that asks once more, in its own place, before it does anything. */
+function Confirm({ label, ask, onYes }: { label: string; ask: string; onYes: () => void }) {
+  const [asking, setAsking] = useState(false);
+  useEffect(() => {
+    if (!asking) return;
+    const t = setTimeout(() => setAsking(false), 6000);
+    return () => clearTimeout(t);
+  }, [asking]);
+  if (!asking) return <K.Button variant="ghost" size="sm" onClick={() => setAsking(true)}>{label}</K.Button>;
+  return (
+    <div className="confirm">
+      <span>{ask}</span>
+      <K.Button variant="secondary" size="sm" onClick={onYes}>Remove</K.Button>
+      <K.Button variant="ghost" size="sm" onClick={() => setAsking(false)}>Keep</K.Button>
+    </div>
+  );
+}
+
+/** The phone's way to more songs: single files, or a folder with everything in it. */
+function AddMenu() {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    // Before the library takes Back as "a screen back".
+    const esc = (e: KeyboardEvent) => {
+      if (e.code !== "Escape") return;
+      e.stopImmediatePropagation();
+      setOpen(false);
+    };
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", esc, true);
+    return () => {
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("keydown", esc, true);
+    };
+  }, [open]);
+  const choose = (what: "addSongs" | "addFolder") => {
+    setOpen(false);
+    bridge![what]();
+  };
+  return (
+    <div className="add-menu" ref={box}>
+      <K.IconButton icon="plus" label="Add songs" active={open} onClick={() => setOpen((o) => !o)} />
+      {open ? (
+        <div className="add-pop" role="menu">
+          <button role="menuitem" onClick={() => choose("addSongs")}><K.Icon name="import" size={18} /> Songs…</button>
+          <button role="menuitem" onClick={() => choose("addFolder")}><K.Icon name="folder" size={18} /> A whole folder…</button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function PhoneWelcome() {
+  return (
+    <div className="welcome">
+      <div className="welcome-mark" aria-hidden>奏</div>
+      <h2 className="welcome-title">No songs yet</h2>
+      <p className="kd-muted welcome-sub">Add MIDI files from this phone, one by one or a whole folder. Kanade keeps its own copies, so the originals stay as they are.</p>
+      <K.Button variant="primary" size="lg" icon="import" onClick={() => bridge!.addSongs()}>Add songs…</K.Button>
+      <K.Button variant="secondary" size="lg" icon="folder" onClick={() => bridge!.addFolder()}>Add a folder…</K.Button>
+    </div>
+  );
 }
 
 function Welcome({ suggestions, onAdd, onChoose }: { suggestions: FolderSuggestion[]; onAdd: (p: string[]) => void; onChoose: () => void }) {

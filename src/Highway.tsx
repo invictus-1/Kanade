@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef } from "react";
 import type { SongNote } from "./engine";
 import { layout } from "./keys";
+import { isPhone } from "./phone";
 import { DEFAULT_NAMES, noteName, type NameOptions } from "./noteNames";
 
 /** Index of the first note that starts at or after `t` (notes sorted by start). */
@@ -288,23 +289,34 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
   }, []);
 
   // Grab the notes and drag: down moves the music forward, up goes back.
-  const drag = useRef<{ y: number; t: number; id: number } | null>(null);
+  const drag = useRef<{ y: number; t: number; id: number; waiting: boolean } | null>(null);
   const onPointer = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (e.type === "pointerdown") {
       if (e.button !== 0) return;
+      // One finger drags; a second one on the notes doesn't take over, or the first would never let go.
+      if (drag.current && e.currentTarget.hasPointerCapture(drag.current.id)) return;
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
       } catch {
         /* the pointer is already gone; the drag still works while it stays over the notes */
       }
-      drag.current = { y: e.clientY, t: live.current.getNow(), id: e.pointerId };
-      scrubRef.current.begin();
+      // On a phone a finger may only be tapping, for the bars: the music goes on until it moves.
+      drag.current = { y: e.clientY, t: live.current.getNow(), id: e.pointerId, waiting: isPhone && e.pointerType === "touch" };
+      if (!drag.current.waiting) scrubRef.current.begin();
+    } else if (drag.current && e.pointerId !== drag.current.id) {
+      return;
     } else if (e.type === "pointermove" && drag.current) {
+      if (drag.current.waiting) {
+        if (Math.abs(e.clientY - drag.current.y) < 8) return;
+        drag.current = { y: e.clientY, t: live.current.getNow(), id: e.pointerId, waiting: false };
+        scrubRef.current.begin();
+      }
       const H = e.currentTarget.clientHeight || 1;
       scrubRef.current.move(drag.current.t + ((e.clientY - drag.current.y) / H) * live.current.windowSec);
     } else if ((e.type === "pointerup" || e.type === "pointercancel") && drag.current) {
+      const moved = !drag.current.waiting;
       drag.current = null;
-      scrubRef.current.end();
+      if (moved) scrubRef.current.end();
     }
   };
   useEffect(() => {

@@ -8,7 +8,7 @@
 //! still runs, silently, until one turns up.
 //!
 //! After a minute of silence the stream is paused: an open one keeps the PC from going to
-//! sleep. The next command starts it again.
+//! sleep. The next command starts it again. On Android it is closed instead, see [`RESTS_CLOSED`].
 
 use crate::dsp::Limiter;
 use crate::midi::Song;
@@ -126,7 +126,10 @@ struct Output {
 /// How often the audio thread checks that its device is still the one to use.
 const DEVICE_CHECK: Duration = Duration::from_secs(1);
 /// Silence for this long pauses the stream.
-const IDLE_MS: u32 = 60_000;
+const IDLE_MS: u32 = if RESTS_CLOSED { 20_000 } else { 60_000 };
+/// All apps share Android's quick way to the speaker. A paused stream left there for a while can jam it: after
+/// that no app's stream starts, until each has closed its own (Galaxy S23 Ultra, Android 17).
+const RESTS_CLOSED: bool = cfg!(target_os = "android");
 
 impl Engine {
     /// Opens the default output device, or waits for one.
@@ -142,7 +145,8 @@ impl Engine {
         std::thread::Builder::new().name("kanade-audio".into()).spawn(move || {
             // The state outlives any one stream, so it can move to the next device.
             let state = Arc::new(Mutex::new(AudioState::new(cmd_rx, junk_tx, thread_shared.clone())));
-            let open = || match open_stream(&state, &thread_shared) {
+            // The second try only matters on Android, where it goes another way.
+            let open = || match open_stream(&state, &thread_shared).or_else(|e| if RESTS_CLOSED { open_stream(&state, &thread_shared) } else { Err(e) }) {
                 Ok((stream, id, name)) => {
                     thread_shared.idle_ms.store(0, Ordering::Relaxed);
                     thread_shared.asleep.store(false, Ordering::SeqCst);
@@ -156,6 +160,8 @@ impl Engine {
                 }
             };
             let mut current = open();
+            // Closed because nothing sounds, not because there is nothing to play on.
+            let mut resting = false;
             if current.is_none() {
                 thread_shared.asleep.store(true, Ordering::SeqCst);
             }
@@ -172,9 +178,11 @@ impl Engine {
                             continue;
                         }
                     }
+                    Err(mpsc::RecvTimeoutError::Timeout) if resting => continue,
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
+                resting = false;
                 let lost = thread_shared.stream_lost.load(Ordering::Relaxed) || current.is_none();
                 let default = cpal::default_host().default_output_device().map(|d| device_id(&d));
                 let moved = matches!((&default, &current), (Some(d), Some((_, id))) if d != id);
@@ -201,6 +209,12 @@ impl Engine {
                         if waiting && thread_shared.asleep.swap(false, Ordering::SeqCst) {
                             thread_shared.idle_ms.store(0, Ordering::Relaxed);
                             let _ = stream.play();
+                        } else if RESTS_CLOSED {
+                            // A command from here on finds `asleep` and wakes this thread, which opens a new one.
+                            drop(current.take());
+                            resting = true;
+                            #[cfg(target_os = "android")]
+                            crate::quick_path::allow(true);
                         }
                     }
                     Some(_) => {}
@@ -423,6 +437,8 @@ impl AudioState {
     }
 
     fn fill(&mut self, out: &mut [f32], channels: usize) {
+        #[cfg(target_os = "android")]
+        crate::fast_cores::ask();
         let started = Instant::now();
         self.handle_commands();
         let frames = out.len() / channels;
@@ -496,6 +512,8 @@ fn device_id(device: &cpal::Device) -> String {
 
 /// Opens Windows' default output and plays `state` through it. Gives the device's id and name.
 fn open_stream(state: &Arc<Mutex<AudioState>>, shared: &Arc<Shared>) -> anyhow::Result<(cpal::Stream, String, String)> {
+    #[cfg(target_os = "android")]
+    crate::fast_cores::look();
     let host = cpal::default_host();
     let device = host.default_output_device().ok_or_else(|| anyhow!("no audio output device"))?;
     let (id, name) = (device_id(&device), device_label(&device));
@@ -530,6 +548,11 @@ fn open_stream(state: &Arc<Mutex<AudioState>>, shared: &Arc<Shared>) -> anyhow::
             None,
         )
         .map_err(|e| anyhow!("{e}"))?;
-    stream.play().map_err(|e| anyhow!("{e}"))?;
+    if let Err(e) = stream.play() {
+        // Jammed (see `RESTS_CLOSED`), maybe by another app: the next try takes the ordinary way.
+        #[cfg(target_os = "android")]
+        crate::quick_path::allow(false);
+        return Err(anyhow!("{e}"));
+    }
     Ok((stream, id, name))
 }

@@ -1,4 +1,5 @@
 // Settings and history kept in localStorage under "kanade.*".
+import { bridge, isPhone } from "./phone";
 import { useCallback, useState } from "react";
 
 /** Checks a stored value: returns it (or a tidied copy) if it has the right shape, else undefined. */
@@ -97,6 +98,9 @@ export const DEFAULTS: Settings = {
   nameStyle: "letters", accidentals: "mixed",
 };
 
+/** A phone's keyboard is small: there the keys fit the song unless asked for all 88. */
+if (isPhone) DEFAULTS.fullKeyboard = false;
+
 const oneOf = <T extends string>(...values: T[]) => (v: unknown): T | undefined => (values.includes(v as T) ? (v as T) : undefined);
 const num = (lo: number, hi: number) => (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : undefined);
 const bool = (v: unknown) => (typeof v === "boolean" ? v : undefined);
@@ -140,11 +144,13 @@ export function loadSettings(): Settings {
   // Version 2 turned on all 88 keys and note names for everyone, once; after that the
   // player's own choice stands.
   if (stored<number>("settingsVersion", 1) < 2) {
-    merged.fullKeyboard = true;
+    merged.fullKeyboard = !isPhone;
     merged.labels = true;
     store("settings", merged);
     store("settingsVersion", 2);
   }
+  // A phone has one folder, Kanade's own, and its place may change with the phone.
+  if (bridge) merged.folders = [bridge.songsFolder()];
   return merged;
 }
 

@@ -8,6 +8,7 @@ import { Home } from "./screens/Home";
 import { Library, LIBRARY_VIEW, type LibraryView } from "./screens/Library";
 import { SettingsScreen, type Section } from "./screens/Settings";
 import { Player } from "./screens/Player";
+import { bridge, isPhone, onPhone } from "./phone";
 import { CHECK_EVERY, NOTICE_EVERY, waitingUpdate } from "./updates";
 
 export type Screen = "home" | "library" | "settings" | "player";
@@ -171,7 +172,7 @@ export default function App() {
       if (!r) return; // another piano was picked meanwhile
       setReadyPiano(r.id);
       const name = instruments.find((i) => i.id === id)?.name ?? id;
-      toast({ tone: "good", title: `${name} is ready`, message: `${r.regions.toLocaleString("en-US")} sample zones loaded in ${r.seconds.toFixed(1)} s.` }, 3000);
+      if (!isPhone) toast({ tone: "good", title: `${name} is ready`, message: `${r.regions.toLocaleString("en-US")} sample zones loaded in ${r.seconds.toFixed(1)} s.` }, 3000);
     } catch (e) {
       toast({ tone: "miss", title: "Couldn't load that piano", message: String(e) }, 8000);
     } finally {
@@ -183,7 +184,7 @@ export default function App() {
     if (!instruments.length || readyPiano || loadingPiano) return;
     const pick = instruments.find((i) => i.id === settings.piano && i.available) ?? instruments.find((i) => i.available);
     if (pick) loadPiano(pick.id);
-    else toast({ tone: "warn", title: "No pianos found", message: "Put the instrument folders in Kanade's instruments folder." }, 10000);
+    else toast({ tone: "warn", title: "No pianos found", message: isPhone ? "Install Kanade again." : "Put the instrument folders in Kanade's instruments folder." }, 10000);
   }, [instruments]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -232,7 +233,8 @@ export default function App() {
 
   useEffect(() => {
     scan(false);
-    engine.watchFolders(settings.folders).catch(() => {});
+    // On a phone songs only come and go through Kanade itself, which says so.
+    if (!isPhone) engine.watchFolders(settings.folders).catch(() => {});
   }, [settings.folders]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Watched folders changed on disk: read again (the cache makes this quick).
@@ -269,7 +271,7 @@ export default function App() {
   }, [setProgress]);
 
   useEffect(() => {
-    engine.suggestFolders().then(setSuggestions).catch(() => {});
+    if (!isPhone) engine.suggestFolders().then(setSuggestions).catch(() => {});
   }, []);
 
   const toggleFavourite = useCallback((path: string) => {
@@ -335,10 +337,59 @@ export default function App() {
         });
       }
       if (s.crashed) toast({ tone: "info", title: "Kanade didn't close properly last time", message: "What Kanade knows about it is in Settings.", action: "Show me", onAction: () => openSettingsRef.current("problems") }, 12000);
-      if (s.open) void openRef.current(s.open);
+      const opened = s.open ?? bridge?.openedWith();
+      if (opened) void openRef.current(opened);
       else if (s.settings) openSettingsRef.current();
     }).catch(() => {});
     return engine.on("open-settings", () => openSettingsRef.current());
+  }, [toast]);
+
+  // ---------- the phone ----------
+  const screenRef = useRef(screen);
+  screenRef.current = screen;
+  useEffect(() => bridge?.stage(screen === "player"), [screen]);
+  useEffect(() => {
+    if (!isPhone) return;
+    // Android's Back does what Esc does: it closes what is open, then goes a screen back. On the first screen
+    // Kanade goes to the background.
+    window.__kanadeBack = () => {
+      if (screenRef.current === "home") return false;
+      // From inside the page, as a real key comes: what is open catches it on the way before the screen does.
+      document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", cancelable: true, bubbles: true }));
+      return true;
+    };
+    // Out of sight, the headphones pulled out, or another app that plays: the music stops, and nothing hangs on.
+    const quiet = () => void engine.pause().then(() => (document.hidden ? engine.panic() : undefined)).catch(() => {});
+    const hidden = () => { if (document.hidden) quiet(); };
+    document.addEventListener("visibilitychange", hidden);
+    const off = [
+      onPhone("quiet", quiet),
+      onPhone("open", ({ path }) => void scanRef.current(false, true).then(() => openRef.current(path))),
+      onPhone("copying", () => toast({ tone: "info", title: "Adding songs…" }, 2500)),
+      onPhone("nopicker", () => toast({ tone: "warn", title: "This phone has no app for picking files" }, 6000)),
+      onPhone("added", ({ added, had, not, unread, full }) => {
+        void scanRef.current(false, true);
+        if (full) toast({ tone: "miss", title: "The phone is full", message: `${added} ${added === 1 ? "song was" : "songs were"} added before it ran out of room.` }, 9000);
+        else if (unread) toast({ tone: "warn", title: unread === 1 ? "One song couldn't be opened" : `${unread} songs couldn't be opened`, message: "The app they are in didn't hand them over." }, 6000);
+        else if (not) toast({ tone: "warn", title: not === 1 ? "One file isn't a MIDI file" : `${not} files aren't MIDI files`, message: "Those were left out." }, 6000);
+        else if (had && !added) toast({ tone: "info", title: had === 1 ? "That song is already here" : "Those songs are already here" }, 4000);
+        else if (!added) toast({ tone: "info", title: "No MIDI files in there" }, 4000);
+      }),
+    ];
+    return () => {
+      delete window.__kanadeBack;
+      document.removeEventListener("visibilitychange", hidden);
+      off.forEach((f) => f());
+    };
+  }, [toast]);
+  const removeFromPhone = useCallback((path: string) => {
+    if (!bridge?.remove(path)) toast({ tone: "miss", title: "That couldn't be removed" }, 5000);
+    // The menu doesn't offer to go on with a song that is gone.
+    else if (songPath.current && (songPath.current === path || songPath.current.startsWith(path + "/"))) {
+      songPath.current = null;
+      setSong(null);
+    }
+    void scanRef.current(false, true);
   }, [toast]);
 
   // Drop a MIDI file anywhere on the window. Listened for once: the listener is added
@@ -394,7 +445,7 @@ export default function App() {
             favourites={favourites} recents={recents} progress={progress} current={song?.path ?? null} view={libraryView} setView={setLibraryView}
             onBack={back} onOpen={openPath} onToggleFavourite={toggleFavourite} onSettings={() => openSettings("library")}
             onAddFolders={(paths) => update({ folders: [...settings.folders, ...paths.filter((p) => !settings.folders.includes(p))] })}
-            toast={toast}
+            onRemove={isPhone ? removeFromPhone : undefined} toast={toast}
           />
         );
       case "settings":

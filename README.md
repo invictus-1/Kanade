@@ -96,6 +96,14 @@ Point Kanade at your MIDI folders once. It keeps them up to date as files arrive
 
 Windows may warn that the installer is unrecognised, because it isn't code-signed yet. Choose **More info**, then **Run anyway**. Kanade appears in **Apps & features** with its own uninstaller.
 
+### On an Android phone
+
+`Kanade-<version>.apk`, on the same page, is Kanade for phones and tablets with Android 10 or newer. Open it on the phone, and allow the browser to install apps when Android asks.
+
+- Add songs with the **+** in the library: single files, or a folder with everything in it. Kanade keeps its own copies, so the originals stay where they are. Other apps can also open a song with Kanade or share it.
+- A song plays with the phone on its side. The buttons go away while it plays, and a tap on the notes brings them back. Play along on the screen's keys, with as many fingers as you like, or on a MIDI keyboard plugged into the phone.
+- The phone version has one piano, made smaller from the Accurate-Salamander. It comes with the app, so nothing is downloaded later.
+
 ### Updates
 
 Kanade looks on GitHub for a new version every 12 hours (you can turn this off). An update only runs if it carries the 生活 Suite's own signature. **Settings → Updates** installs it in one click and restarts Kanade, keeping your pianos, songs, settings and progress.
@@ -154,12 +162,13 @@ You need Rust, Node.js, Visual Studio 2022 (C++ workload), CMake, and the pianos
 npm install
 npx tauri dev                      # run the app
 pwsh tools/make-installer.ps1      # build the installers into dist-installer/
+npm run android                    # the Android app (scripts/android.mjs says what it needs)
 node tools/readme-shots.mjs        # retake the README screenshots (needs the preview servers on 1430 and 1431)
 ```
 
 ## Credits
 
-- Accurate-Salamander Grand Piano by the Accurate-Salamander Project (Chisato Yamauchi), from Salamander Grand Piano by Alexander Holm, CC BY 3.0.
+- Accurate-Salamander Grand Piano by the Accurate-Salamander Project (Chisato Yamauchi), from Salamander Grand Piano by Alexander Holm, CC BY 3.0. The phone version has a smaller one made from it (`tools/make_phone_piano.py`).
 - Salamander Grand Piano V3 by Alexander Holm, SFZ mapping by kinwie, CC BY 3.0.
 - [sfizz](https://sfz.tools/sfizz/), BSD 2-Clause.
 - Fonts: Cormorant Garamond, Manrope and JetBrains Mono, SIL Open Font License 1.1, bundled with the app through [Fontsource](https://fontsource.org/).

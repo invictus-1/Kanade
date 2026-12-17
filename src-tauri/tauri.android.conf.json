@@ -1,0 +1,8 @@
+{
+  "app": {
+    "windows": [
+      { "label": "main", "create": false, "title": "Kanade", "visible": true, "backgroundColor": "#0b0a08", "dragDropEnabled": false }
+    ]
+  },
+  "bundle": { "android": { "minSdkVersion": 29 } }
+}

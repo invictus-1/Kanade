@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same from Android 12 on. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="piano" />
+        <exclude domain="file" path="piano.part" />
+        <exclude domain="file" path="piano-full" />
+        <exclude domain="root" path="Problems" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="piano" />
+        <exclude domain="file" path="piano.part" />
+        <exclude domain="file" path="piano-full" />
+        <exclude domain="root" path="Problems" />
+    </device-transfer>
+</data-extraction-rules>

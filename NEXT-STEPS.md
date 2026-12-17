@@ -41,6 +41,35 @@
   - Setup hands its choices to the app through `%LOCALAPPDATA%/app.kanade.player/first-run.json`, read once by the `startup` command; the same command passes a MIDI file Kanade was opened with.
   - Testing without touching the system: `KANADE_SETUP_TEST=1` skips the registry and shortcuts; `KANADE_SETUP_SOURCE=<folder>` installs from a folder instead of a payload. These switches (and `KANADE_SETUP_REMOTE`, `KANADE_SETUP_AUTO`) work only in debug builds or with `cargo build --release -p kanade-setup --features test-switches`; the published setup ignores them.
 
+## Kanade for Android (branch `android`, 2026-12-17; not pushed, not released)
+
+The same engine and the same page as on Windows; `src/phone.ts` (`isPhone`, `bridge`) marks what differs.
+
+**State:** built, tested in a virtual phone (Android 15) and on 2026-12-17 on a Galaxy S23 Ultra (Android 17), over USB. `release-android/Kanade-phone-test.apk` is on that phone (package `app.kanade.player.test`, with data of its own; take it off when the real Kanade comes).
+
+**Measured on the phone:** opens in 0.2 to 0.4 s, 117 to 120 frames a second in the Prelude, sound in pieces of 96 frames (2 ms) with no drop-out, also with 24 notes a second and the pedal down (sound work 23 to 26 % of a core).
+
+**Found there and fixed**
+- The piano and the library sometimes never came at the first start: the page asked before the state was managed and was refused. Now the window is made at the end of the setup (`"create": false` in `tauri.android.conf.json`). Proven with a delay of 1.5 s at that place: old order 4 of 4 stuck, new order 0 of 4.
+- Android ran the sound thread on its smallest cores: half of the blocks of a dense song were late, whatever the buffer. `engine/src/fast_cores.rs` asks for the others.
+- The phone's quick way to the speaker (MMAP, shared by all apps) can jam while a paused stream is left there: every start is refused (`-898, stream was probably stolen`) until each app has closed its own. Kanade now closes its stream after 20 s of silence, and takes the ordinary way when the quick one refuses (`engine/src/quick_path.rs`); after resting it tries the quick one again.
+- `scripts/android.mjs` packed the last core when the new one didn't compile, and called it good.
+
+**Tried by hand on 2026-12-17:** everything works, no issues. Headphones, Bluetooth and a MIDI keyboard weren't named.
+
+**A release needs**
+1. The owner's yes, and the owner runs `pwsh -File scripts/make-android-key.ps1` in their own terminal (makes the key in `%USERPROFILE%\.kanade-release`; never open it, keep a copy of it: without it no update can ever be installed over the old app).
+2. A new version number for Windows and Android together (the next would be 0.6.0), then `npm run android -- release` and VirusTotal for the APK.
+3. The file on the release page is named `Kanade-<version>.apk` exactly; the phone's update looks for that name and for GitHub's SHA-256.
+
+**How it is made**
+- `npm run android` (`-- x86_64` for the emulator, `-- release`, `-- install`); everything is built in `%USERPROFILE%\.cache\kanade-android`, because Android's linker can't open a path with 生活 in it.
+- `MainActivity.kt` (screen, Back, sound focus, the bridge `window.KanadePhone`), `Files.kt` (adding songs, the piano out of the APK), `Updater.kt` (as in Tenki; debug builds can be given a made-up release with `--es kanade-update-feed`).
+- The piano: 8 velocity layers, 114 MB, from `tools/make_phone_piano.py`; 0.09 dB mean difference to the full one.
+- `npm run dev` and `http://localhost:1430/?phone&insets=36,0,20,0` shows the phone's layout in a browser.
+
+**Tested:** playing, tempo, practice, several fingers; files, folders, "open with", sharing, damaged and unreadable files, 1,500 songs; a call, Home, Back, turning, large letters; updates (good, damaged, another key, refused, left unanswered). A review by a second pair of eyes found 13 points, all but one fixed (an odd intent from a hostile app can end Kanade at its start on Android 10 to 12, in Tauri's own code; no data at risk).
+
 ## Verified
 - Both pianos: pitch within ±5 cents through the middle, velocity response 29–35 dB, sustain pedal, no clipping.
 - Real-time streaming render matches the exact render (residual −64 dB).

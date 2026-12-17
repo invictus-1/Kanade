@@ -1,6 +1,7 @@
 // Typed wrappers over the Rust commands in src-tauri/src/lib.rs.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { bridge, phoneUpdates } from "./phone";
 
 export interface Instrument { id: string; name: string; detail: string; credit: string; available: boolean }
 export interface LoadResult { id: string; regions: number; seconds: number }
@@ -89,6 +90,22 @@ const real = {
     return () => void p.then((u) => u());
   },
 };
+
+/** On a phone updates go through Android (phone.ts), and the system's bars follow the theme. */
+if (bridge) {
+  const on = real.on;
+  const { play, pause } = real;
+  Object.assign(real, {
+    // Out of sight Kanade is silent: a play asked for just before the screen went dark comes too late.
+    play: () => (document.hidden ? Promise.resolve() : (bridge!.sound(true), play())),
+    pause: () => (bridge!.sound(false), pause()),
+    checkUpdate: phoneUpdates.check,
+    installUpdate: phoneUpdates.install,
+    openReleasePage: async (url: string) => bridge!.openReleasePage(url),
+    setTitleBar: async ([r, g, b]: [number, number, number]) => bridge!.lightBars(r * 0.3 + g * 0.59 + b * 0.11 > 140),
+    on: ((event, cb) => (event === "update-progress" ? phoneUpdates.onProgress(cb as never) : on(event, cb))) as typeof real.on,
+  } satisfies Partial<typeof real>);
+}
 
 /** Running in a plain browser (UI development): a silent stand-in with a simulated clock. */
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;

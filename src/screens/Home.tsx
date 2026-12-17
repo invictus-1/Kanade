@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { K } from "../ds";
 import { preludeNotes, type Library, type SongNote } from "../engine";
 import { endsBefore, Highway, soundingKeys, type Scrub } from "../Highway";
+import { isPhone } from "../phone";
 import { LEVELS, type Recent } from "../store";
 
 interface Props {
@@ -29,12 +30,13 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
     {
       id: "play",
       label: "Play",
-      hint: !folders.length ? "Choose where your MIDI files live" : library ? `${count.toLocaleString("en-US")} songs · ${hours >= 1 ? hours.toFixed(1) + " hours" : Math.round(hours * 60) + " minutes"} of music` : "Reading your library…",
+      hint: !folders.length ? "Choose where your MIDI files live" : library ? `${count.toLocaleString("en-US")} ${count === 1 ? "song" : "songs"} · ${hours >= 1 ? hours.toFixed(1) + " hours" : Math.round(hours * 60) + " minutes"} of music` : "Reading your library…",
       run: onPlay,
     },
     ...(lastSong ? [{ id: "continue", label: hasSong ? "Continue" : "Resume", hint: lastSong.title, run: onContinue }] : []),
-    { id: "settings", label: "Settings", hint: updateReady ? `Kanade ${updateReady} is ready to install` : "Folders, pianos, themes and effects", run: onSettings, dot: !!updateReady },
-    { id: "quit", label: "Quit", hint: "", run: onQuit },
+    { id: "settings", label: "Settings", hint: updateReady ? `Kanade ${updateReady} is ready to install` : isPhone ? "Songs, sound, themes and effects" : "Folders, pianos, themes and effects", run: onSettings, dot: !!updateReady },
+    // A phone's apps are left with its Home or Back.
+    ...(isPhone ? [] : [{ id: "quit", label: "Quit", hint: "", run: onQuit }]),
   ];
   const [sel, setSel] = useState(0);
 
@@ -96,11 +98,11 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
           </section>
         ) : null}
       </div>
-      <footer className="home-foot kd-muted">
+      {isPhone ? null : <footer className="home-foot kd-muted">
         <span><kbd>↑</kbd><kbd>↓</kbd> choose</span>
         <span><kbd>Enter</kbd> open</span>
         <span><kbd>Esc</kbd> back</span>
-      </footer>
+      </footer>}
     </div>
   );
 }
@@ -136,20 +138,23 @@ function Backdrop({ active }: { active: boolean }) {
     return () => cancelAnimationFrame(raf);
   }, [active, notes, ends, getNow]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const ro = new ResizeObserver(() => setH(el.clientHeight));
     ro.observe(el);
+    setH(el.clientHeight);
     return () => ro.disconnect();
   }, []);
 
   const keyH = 96;
+  // Three octaves on a phone: five would be slivers.
+  const [low, high] = isPhone ? [48, 83] : [36, 95];
   return (
     <div className="home-backdrop" ref={ref} aria-hidden>
       <div className="kd-highway home-hw">
-        <Highway notes={notes} getNow={getNow} from={36} to={95} windowSec={4.5} height={Math.max(200, h - keyH)} labels={false} scrub={NO_SCRUB} />
-        <K.Keyboard low={36} high={95} pressed={pressed} height={keyH} effect="bloom" intensity="subtle" labels="none" label="" />
+        <Highway notes={notes} getNow={getNow} from={low} to={high} windowSec={4.5} height={Math.max(200, h - keyH)} labels={false} scrub={NO_SCRUB} />
+        <K.Keyboard low={low} high={high} pressed={pressed} height={keyH} effect="bloom" intensity="subtle" labels="none" label="" />
       </div>
     </div>
   );

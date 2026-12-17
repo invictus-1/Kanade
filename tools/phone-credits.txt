@@ -1,0 +1,21 @@
+Kanade for Android
+
+Kanade plays MIDI files through these freely licensed pieces of work:
+
+Piano
+  - Accurate-Salamander Grand Piano, by the Accurate-Salamander Project (Chisato Yamauchi), from Salamander Grand
+    Piano by Alexander Holm. Creative Commons Attribution 3.0: https://creativecommons.org/licenses/by/3.0/
+    Changed for phones: 8 of the 16 loudness layers, 16-bit, and the quiet ends of the notes shortened.
+
+Sampler
+  - sfizz, the SFZ sampler library, by the SFZTools team and contributors. BSD 2-Clause licence.
+
+Android
+  - AndroidX and Material Components by the Android Open Source Project, and Kotlin by JetBrains. Apache License 2.0:
+    https://www.apache.org/licenses/LICENSE-2.0
+  - libc++ by the LLVM Project. Apache License 2.0 with LLVM exceptions.
+
+Music
+  - Prelude in C major, BWV 846, by Johann Sebastian Bach (public domain).
+
+Below: Kanade's own licence, sfizz's, and those of every library inside.

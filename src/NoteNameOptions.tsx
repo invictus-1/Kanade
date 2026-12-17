@@ -6,13 +6,16 @@ import type { Settings } from "./store";
 interface Props {
   settings: Settings;
   update: (p: Partial<Settings>) => void;
+  /** Told when the panel opens and closes. */
+  onOpen?: (open: boolean) => void;
 }
 
 /** The "Aa" button in the player: note names on or off, their size and their style, without leaving the song. */
-export function NoteNameOptions({ settings, update }: Props) {
+export function NoteNameOptions({ settings, update, onOpen }: Props) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
 
+  useEffect(() => onOpen?.(open), [open, onOpen]);
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => {

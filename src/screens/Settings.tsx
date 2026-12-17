@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { K } from "../ds";
 import { engine, inTauri, type AudioInfo, type FolderSuggestion, type Library, type MidiDevices, type ProblemLog, type UpdateInfo, type UpdateProgress, type WindowPrefs } from "../engine";
 import { store, stored, THEMES, type Intensity, type KeyEffect, type Settings } from "../store";
+import { bridge, isPhone, phoneUpdates } from "../phone";
 import type { PianoState } from "../App";
 import { layout } from "../keys";
 import { KeyNames } from "../KeyNames";
@@ -12,7 +13,7 @@ const PREVIEW_MAP = layout(48, 72);
 
 export type Section = "library" | "sound" | "appearance" | "playback" | "updates" | "problems" | "about";
 const SECTIONS: { id: Section; label: string; icon: "folder" | "headphones" | "palette" | "keys" | "import" | "warn" | "info" }[] = [
-  { id: "library", label: "Library", icon: "folder" },
+  { id: "library", label: isPhone ? "Songs" : "Library", icon: "folder" },
   { id: "sound", label: "Sound", icon: "headphones" },
   { id: "appearance", label: "Appearance", icon: "palette" },
   { id: "playback", label: "Playback", icon: "keys" },
@@ -76,7 +77,8 @@ export function SettingsScreen({ active, section, onSection, settings, update, p
         </nav>
         <div className="set-content">
           <div className="set-page" key={section}>
-            {section === "library" && <LibrarySection settings={settings} update={update} library={library} scanning={scanning} suggestions={suggestions} onRescan={onRescan} />}
+            {section === "library" && isPhone ? <PhoneSongs library={library} onRescan={onRescan} /> : null}
+            {section === "library" && !isPhone && <LibrarySection settings={settings} update={update} library={library} scanning={scanning} suggestions={suggestions} onRescan={onRescan} />}
             {section === "sound" && <SoundSection settings={settings} update={update} piano={piano} audio={audio} midi={midi} onMidi={onMidi} />}
             {section === "appearance" && <AppearanceSection settings={settings} update={update} />}
             {section === "playback" && <PlaybackSection settings={settings} update={update} />}
@@ -97,6 +99,32 @@ function Group({ title, intro, children }: { title: string; intro?: string; chil
       {intro ? <p className="set-intro kd-muted">{intro}</p> : null}
       {children}
     </section>
+  );
+}
+
+/** A phone has one folder, Kanade's own; songs are copied into it. */
+function PhoneSongs({ library, onRescan }: { library: Library | null; onRescan: () => void }) {
+  // "path: what was wrong with it". Kanade's names for its copies have no colon.
+  const bad = library?.failed.map((f) => f.slice(0, f.indexOf(": "))) ?? [];
+  return (
+    <Group title="Songs" intro="Kanade plays .mid, .midi and .kar files. It keeps its own copies, so the originals stay where they are, and removing a song from Kanade doesn't touch them. Other apps can also open a song with Kanade, or share it here.">
+      <div className="set-row-actions">
+        <K.Button variant="primary" icon="plus" onClick={() => bridge!.addSongs()}>Add songs…</K.Button>
+        <K.Button variant="secondary" icon="folder" onClick={() => bridge!.addFolder()}>Add a folder…</K.Button>
+      </div>
+      {library ? (
+        <span className="kd-muted set-note">
+          {library.songs.length.toLocaleString("en-US")} {library.songs.length === 1 ? "song" : "songs"}
+        </span>
+      ) : null}
+      {bad.length ? (
+        <span className="kd-muted set-note">
+          {bad.length === 1 ? "One file is damaged" : `${bad.length} files are damaged`}: {bad.slice(0, 5).map((p) => p.split("/").pop()).join(", ")}{bad.length > 5 ? "…" : ""}{" "}
+          <K.Button variant="ghost" size="sm" onClick={() => { bad.forEach((p) => bridge!.remove(p)); onRescan(); }}>{bad.length === 1 ? "Remove it" : "Remove them"}</K.Button>
+        </span>
+      ) : null}
+      <span className="kd-muted set-note">To remove a song, tap it in the library. Removing Kanade from the phone also removes its copies and your progress.</span>
+    </Group>
   );
 }
 
@@ -166,7 +194,7 @@ function SoundSection({ settings, update, piano, audio, midi, onMidi }: Pick<Pro
   const inputs = midi?.inputs ?? [];
   return (
     <>
-      <Group title="MIDI keyboard" intro="Plug in a digital piano or MIDI keyboard over USB and Kanade connects to it by itself, even after start-up. Practice mode judges what you play on it.">
+      <Group title="MIDI keyboard" intro={isPhone ? "Connect a digital piano or MIDI keyboard with a USB cable (most phones need a small USB-C adapter) and Kanade finds it by itself. Practice mode judges what you play on it." : "Plug in a digital piano or MIDI keyboard over USB and Kanade connects to it by itself, even after start-up. Practice mode judges what you play on it."}>
         <div className={"midi-status" + (midi?.connected ? " is-on" : "")}>
           <span className="midi-dot" />
           <div className="folder-row-text">
@@ -183,7 +211,7 @@ function SoundSection({ settings, update, piano, audio, midi, onMidi }: Pick<Pro
           />
         </div>
       </Group>
-      <Group title="Piano" intro="Both are sampled from the same Yamaha C5 concert grand. Switching keeps your place in the song.">
+      <Group title="Piano" intro={isPhone ? "Sampled from a Yamaha C5 concert grand: the same recordings as on Windows, with half the loudness layers, so they fit a phone." : "Both are sampled from the same Yamaha C5 concert grand. Switching keeps your place in the song."}>
         <div className="piano-cards">
           {piano.instruments.map((i) => {
             const on = piano.selected === i.id;
@@ -210,7 +238,7 @@ function SoundSection({ settings, update, piano, audio, midi, onMidi }: Pick<Pro
           <div><dt>Sample rate</dt><dd className="kd-mono">{audio?.available ? `${(audio.sampleRate / 1000).toFixed(1)} kHz` : "–"}</dd></div>
           <div><dt>Limiter</dt><dd>On, −0.3 dBFS</dd></div>
         </dl>
-        <p className="kd-muted set-note">Kanade plays through Windows' default output device. Device choice and exclusive mode are on the way.</p>
+        <p className="kd-muted set-note">{isPhone ? "The phone decides where the sound goes. Bluetooth headphones play it a moment late: use the speaker or a cable when you play along." : "Kanade plays through Windows' default output device. Device choice and exclusive mode are on the way."}</p>
       </Group>
     </>
   );
@@ -280,7 +308,7 @@ function AppearanceSection({ settings, update }: Pick<Props, "settings" | "updat
         </div>
         <span className="kd-muted set-note">Also in the player: the <b>Aa</b> button beside the keyboard switch.</span>
       </Group>
-      <WindowGroup />
+      {isPhone ? null : <WindowGroup />}
     </>
   );
 }
@@ -347,7 +375,7 @@ function PlaybackSection({ settings, update }: Pick<Props, "settings" | "update"
           <K.Toggle label="Always show all 88 keys" description="Otherwise the keyboard fits the song's range, so keys are bigger" checked={settings.fullKeyboard} onChange={(v: boolean) => update({ fullKeyboard: v })} />
         </div>
       </Group>
-      <Group title="Shortcuts">
+      {isPhone ? null : <Group title="Shortcuts">
         <dl className="shortcuts">
           {[
             ["Space", "Play or pause"], ["← →", "Back or forward 5 seconds"], ["Home", "Back to the start"], ["[ ]", "Slower or faster"],
@@ -356,7 +384,7 @@ function PlaybackSection({ settings, update }: Pick<Props, "settings" | "update"
             ["/", "Search the library"], ["F11", "Full screen on or off"], ["Enter", "Play the selected song"], ["Esc", "Back"],
           ].map(([k, v]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{v}</dd></div>)}
         </dl>
-      </Group>
+      </Group>}
     </>
   );
 }
@@ -417,6 +445,8 @@ function UpdatesSection({ settings, update, updateInfo, onUpdateInfo }: Pick<Pro
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => engine.on<UpdateProgress>("update-progress", setGot), []);
+  // On a phone Android may still say no once it has the update.
+  useEffect(() => (isPhone ? phoneUpdates.onRefused((why) => { setError(why); setPhase("idle"); }) : undefined), []);
   // Seen here, so the reminder pop-up can wait for its next turn.
   useEffect(() => {
     if (updateInfo?.newer) store("updateNoticeAt", Date.now());
@@ -441,7 +471,7 @@ function UpdatesSection({ settings, update, updateInfo, onUpdateInfo }: Pick<Pro
   const pct = got && got.total ? got.done / got.total : 0;
   return (
     <>
-      <Group title="Updates" intro="New versions of Kanade are published on GitHub. Updating downloads the small installer, which keeps your pianos, songs, settings and progress, and opens Kanade again when it's done.">
+      <Group title="Updates" intro={isPhone ? "New versions of Kanade are published on GitHub. Updating keeps your songs, settings and progress. Android asks before it installs anything." : "New versions of Kanade are published on GitHub. Updating downloads the small installer, which keeps your pianos, songs, settings and progress, and opens Kanade again when it's done."}>
         <div className="upd-status">
           <div className="upd-current">
             <div className="upd-version">Kanade {u?.current ?? __APP_VERSION__}</div>
@@ -458,7 +488,7 @@ function UpdatesSection({ settings, update, updateInfo, onUpdateInfo }: Pick<Pro
             <div className="upd-progress">
               <div className="upd-bar" role="progressbar" aria-valuenow={Math.round(pct * 100)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${(phase === "starting" ? 1 : pct) * 100}%` }} /></div>
               <div className="kd-muted">
-                {phase === "starting" ? "Starting the installer. Kanade will close and open again in a moment." : got ? `Downloading ${MB(got.done)} of ${MB(got.total)} MB…` : "Connecting to GitHub…"}
+                {phase === "starting" ? (isPhone ? "Android takes it from here. Kanade closes while it's installed." : "Starting the installer. Kanade will close and open again in a moment.") : got ? `Downloading ${MB(got.done)} of ${MB(got.total)} MB…` : "Connecting to GitHub…"}
               </div>
             </div>
           ) : (
@@ -478,10 +508,10 @@ function UpdatesSection({ settings, update, updateInfo, onUpdateInfo }: Pick<Pro
   );
 }
 
-/** "2026-12-12 16:40" the way this PC writes it. */
+/** "2026-12-12 16:40" the way this PC writes it. A phone's list is kept in UTC. */
 function told(when: string) {
   const [y, m, d, h, min] = when.split(/\D/).map(Number);
-  return new Date(y, m - 1, d, h, min).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  return (isPhone ? new Date(Date.UTC(y, m - 1, d, h, min)) : new Date(y, m - 1, d, h, min)).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 }
 
 /** What went wrong lately (src-tauri/src/problems.rs), and the whole report before it's copied. */
@@ -504,7 +534,7 @@ function ProblemsSection() {
   if (!log) return null;
   return (
     <>
-      <Group title="Problems" intro="When something goes wrong, Kanade writes down what, where and when, so it's easier to fix. It never writes down names of songs, files or folders, or anything you typed. The list stays on this PC, and Kanade removes entries older than 30 days.">
+      <Group title="Problems" intro={"When something goes wrong, Kanade writes down what, where and when, so it's easier to fix. It never writes down names of songs, files or folders, or anything you typed. The list stays on this " + (isPhone ? "phone" : "PC") + ", and Kanade removes entries older than 30 days."}>
         {log.list.length ? (
           <ul className="problems">
             {log.list.map((p, i) => (
@@ -534,10 +564,18 @@ function ProblemsSection() {
         <div className="set-toggles">
           <K.Toggle label="Keep a list of problems" description="Turning it off also deletes the list." checked={log.on} onChange={(v: boolean) => change(engine.recordProblems(v))} />
         </div>
-        {stuck ? <p className="upd-error" role="alert">That didn't work, so nothing has changed. Another program may be using the file with the list. Wait a moment and try again.</p> : null}
+        {stuck ? <p className="upd-error" role="alert">That didn't work, so nothing has changed. {isPhone ? "" : "Another program may be using the file with the list. "}Wait a moment and try again.</p> : null}
       </Group>
     </>
   );
+}
+
+/** The phone has no folder to look them up in. */
+function Licences() {
+  const [text, setText] = useState<string | null>(null);
+  return text == null
+    ? <div className="set-row-actions"><K.Button variant="secondary" size="sm" onClick={() => setText(bridge!.licences())}>Show the licences</K.Button></div>
+    : <pre className="problem-report" tabIndex={0} aria-label="Licences">{text}</pre>;
 }
 
 function AboutSection({ piano }: { piano: PianoState }) {
@@ -557,7 +595,7 @@ function AboutSection({ piano }: { piano: PianoState }) {
           <li><b>Tauri, React, cpal, midly</b><span className="kd-muted">MIT / Apache 2.0</span></li>
         </ul>
       </Group>
-      <Group title="Licence" intro="© 2026 invictus-1. Kanade is free software under the GPLv3 with additional terms, and comes without any warranty. The full texts are in the licences folder where Kanade is installed. If you paid someone for Kanade, the money didn't go to the people who made it.">{null}</Group>
+      <Group title="Licence" intro={`© 2026 invictus-1. Kanade is free software under the GPLv3 with additional terms, and comes without any warranty. ${isPhone ? "The full texts are below." : "The full texts are in the licences folder where Kanade is installed."} If you paid someone for Kanade, the money didn't go to the people who made it.`}>{isPhone ? <Licences /> : null}</Group>
       <Group title="Difficulty levels" intro="Worked out from the notes: speed per hand, chord stretch, leaps, chord thickness, hand independence, accidentals and length. Files without separate hand parts are split at middle C, so treat those ratings as rough.">
         <dl className="shortcuts">
           {["Beginner", "Easy", "Intermediate", "Advanced", "Virtuoso"].map((l, i) => (
