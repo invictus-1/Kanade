@@ -531,22 +531,48 @@ fn midi_arg(args: impl Iterator<Item = String>, cwd: Option<&Path>) -> Option<St
 extern "system" {
     fn PeekMessageW(msg: *mut std::ffi::c_void, window: *mut std::ffi::c_void, first: u32, last: u32, remove: u32) -> i32;
     fn AllowSetForegroundWindow(process: u32) -> i32;
+    fn GetMessageTime() -> i32;
 }
 
-/// Kanade was asked to close. A start that reaches it from now on would go with it, so it's kept
-/// here, and Kanade opens again for it once it has closed. Asking to close anew forgets an older one.
-static CLOSING: AtomicBool = AtomicBool::new(false);
-static AGAIN: Mutex<Option<(Vec<String>, String)>> = Mutex::new(None);
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetTickCount() -> u32;
+}
 
+/// The last start that reached this Kanade, and when. One that came after Kanade was asked to close
+/// would go with it, so Kanade opens again for it once it has closed.
+static AGAIN: Mutex<Option<(u32, Vec<String>, String)>> = Mutex::new(None);
+
+/// Whether a start came before the close. The clock starts over every 49 days.
+fn came_before(start: u32, close: u32) -> bool {
+    (start.wrapping_sub(close) as i32) < 0
+}
+
+/// Kanade was asked to close. When it's busy, Windows hands it a later start before this, so what
+/// counts is when the close was asked for.
 pub fn closing() {
-    *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let asked = unsafe { GetMessageTime() } as u32;
+    let mut again = AGAIN.lock().unwrap_or_else(|e| e.into_inner());
+    if again.as_ref().is_some_and(|(start, ..)| came_before(*start, asked)) {
+        *again = None;
+    }
     CLOSING.store(true, Ordering::SeqCst);
 }
+static CLOSING: AtomicBool = AtomicBool::new(false);
 
 fn keep_start(args: &[String], cwd: &str) {
-    if CLOSING.load(Ordering::SeqCst) {
-        *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) = Some((args.to_vec(), cwd.to_string()));
-    }
+    let now = unsafe { GetTickCount() };
+    *AGAIN.lock().unwrap_or_else(|e| e.into_inner()) = Some((now, args.to_vec(), cwd.to_string()));
+}
+
+#[cfg(test)]
+#[test]
+fn a_start_before_the_close_stays_closed() {
+    assert!(came_before(100, 101));
+    assert!(!came_before(100, 100));
+    assert!(!came_before(101, 100));
+    assert!(came_before(u32::MAX, 3));
+    assert!(!came_before(3, u32::MAX));
 }
 
 /// Takes in what is already on its way, then lets go of "Kanade is running": a later start opens
@@ -559,7 +585,11 @@ fn stop_taking_starts(app: &tauri::AppHandle) {
 }
 
 fn open_again() {
-    let Some((args, cwd)) = AGAIN.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    // Closing for an update or with Windows isn't the window's close button.
+    if !CLOSING.load(Ordering::SeqCst) {
+        return;
+    }
+    let Some((_, args, cwd)) = AGAIN.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
     let Ok(exe) = std::env::current_exe() else { return };
     let mut new = std::process::Command::new(exe);
     new.args(args.into_iter().skip(1));
@@ -742,9 +772,11 @@ pub fn run() {
         .run(|app, event| {
             // Closing for an update doesn't pass through the window's close button.
             if let tauri::RunEvent::Exit = event {
-                stop_taking_starts(app);
+                // First, while this is still the only copy: a new one would take a sign that's left
+                // for a crash.
                 window::save(app);
                 problems::finish();
+                stop_taking_starts(app);
                 open_again();
             }
         });
