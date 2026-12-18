@@ -400,7 +400,8 @@ async fn download_and_run(app: AppHandle) -> Result<(), String> {
         }
         let (exe, _folder, _held) = stage(&std::env::temp_dir(), &info.latest, &data).map_err(unsaved)?;
         let dir = exe.parent().ok_or("Missing update folder.")?;
-        std::process::Command::new(&exe).arg("--update").current_dir(&dir).spawn().map_err(|e| {
+        // --stay: the finished page waits for a click; Kanade is opened only if the person asks.
+        std::process::Command::new(&exe).args(["--update", "--stay"]).current_dir(&dir).spawn().map_err(|e| {
             note(Problem::UpdateStart, &e);
             format!("Couldn't start the installer: {e}")
         })?;

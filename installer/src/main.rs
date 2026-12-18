@@ -138,9 +138,12 @@ struct Setup {
     mode: Mode,
     payload: Option<Payload>,
     test: bool,
-    /// Started by Kanade's "Update now" (`--update`): install over the existing copy
-    /// with its current choices, without asking, then reopen Kanade.
+    /// Started with `--update` (Kanade's "Update now", Seikatsu): install over the existing copy
+    /// with its current choices, without asking. Kanade isn't opened by itself.
     quick: bool,
+    /// `--stay` with it (Kanade's own "Update now", since 0.6.1): the finished page waits for a
+    /// click, Open Kanade or Close. Without it (Seikatsu waits for the setup) it closes by itself.
+    stay: bool,
     busy: AtomicBool,
     /// Files and folders to remove once the uninstaller has exited.
     cleanup: Mutex<Option<(Vec<PathBuf>, Vec<PathBuf>)>>,
@@ -166,6 +169,8 @@ struct SetupInfo {
     test: bool,
     /// Update straight away (see `Setup::quick`); only when there is an install to update.
     quick: bool,
+    /// The finished page of such an update waits for a click (see `Setup::stay`).
+    stay: bool,
     /// Bytes on disk once installed.
     bytes: u64,
     /// Bytes to download (0 for the offline installer).
@@ -209,6 +214,7 @@ fn setup_info(app: AppHandle, state: State<Setup>) -> SetupInfo {
         files: payload.map(|p| p.items.len()).unwrap_or(0),
         default_dir: default_dir.display().to_string(),
         quick: state.quick && state.mode == Mode::Install && existing.is_some() && payload.is_some(),
+        stay: state.stay,
         existing: existing.map(|(dir, version)| {
             let manifest = read_manifest(&dir).unwrap_or_default();
             Existing { dir: dir.display().to_string(), version, desktop: manifest.desktop.is_some(), start_menu: manifest.start_menu.is_some(), associate: system::is_associated() }
@@ -822,6 +828,7 @@ fn main() {
         payload: if uninstalling { None } else { Payload::load() },
         test: test_switch("TEST").is_some_and(|v| v == "1"),
         quick: !uninstalling && std::env::args().any(|a| a.eq_ignore_ascii_case("--update")),
+        stay: std::env::args().any(|a| a.eq_ignore_ascii_case("--stay")),
         busy: AtomicBool::new(false),
         cleanup: Mutex::new(None),
     };

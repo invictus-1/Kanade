@@ -9,8 +9,10 @@ export interface SetupInfo {
   version: string;
   hasPayload: boolean;
   test: boolean;
-  /** Started by Kanade's "Update now": update without asking, then reopen Kanade. */
+  /** Started with --update (Kanade's "Update now", Seikatsu): update without asking. Kanade isn't opened by itself. */
   quick: boolean;
+  /** With --stay (Kanade's own "Update now"): the finished page waits for Open Kanade or Close. Otherwise it closes by itself. */
+  stay: boolean;
   bytes: number;
   /** Bytes the web installer downloads (0 offline). */
   download: number;
@@ -109,6 +111,7 @@ const preview: Api = {
     hasPayload: true,
     test: false,
     quick: params.has("quick"),
+    stay: params.has("stay"),
     bytes: FAKE_FILES.reduce((s, f) => s + f[1], 0),
     download: web ? 1.56e9 : 0,
     files: 1408,

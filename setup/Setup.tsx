@@ -227,7 +227,9 @@ export default function Setup() {
     else if (i > 0 && !busy && stage !== "ready" && stage !== "removed") go(flow[i - 1], true);
   };
 
-  // "Update now" in Kanade: update straight away, then reopen Kanade.
+  // An update started with --update: straight away, without questions. It never opens Kanade by
+  // itself: with --stay (Kanade's own "Update now") the finished page waits for a click; without it
+  // (Seikatsu, which waits for this setup) it closes a moment after finishing.
   const quickStarted = useRef(false);
   const startRef = useRef(start);
   startRef.current = start;
@@ -239,8 +241,8 @@ export default function Setup() {
     startRef.current();
   }, [info, dir]);
   useEffect(() => {
-    if (!info?.quick || stage !== "ready") return;
-    const t = setTimeout(() => finishRef.current(), 3200);
+    if (!info?.quick || info.stay || stage !== "ready") return;
+    const t = setTimeout(() => api.close(), 3200);
     return () => clearTimeout(t);
   }, [info, stage]);
 
@@ -386,10 +388,11 @@ export default function Setup() {
       <div className="pane ready" key="ready">
         <span className="done-mark"><span className="ring" /><span className="ring r2" /><span className="kd-inst-done"><K.Icon name="check" size={30} strokeWidth={2.2} /></span></span>
         <h1 className="kd-inst-title"><Rise text={updating ? "Up to date" : "Ready to play"} delay={250} /></h1>
-        <p className="kd-inst-text">{updating ? `Kanade ${info.version} is installed.` : "Kanade is installed."} {info.quick ? "Opening it now…" : "That chord was its piano, so your sound works."}</p>
+        <p className="kd-inst-text">{updating ? `Kanade ${info.version} is installed.` : "Kanade is installed."} {info.quick ? (info.stay ? "Open it now, or close this window." : "This window closes in a moment.") : "That chord was its piano, so your sound works."}</p>
         {!info.quick && <K.Toggle label="Open Kanade now" checked={launch} onChange={setLaunch} />}
         <div className="actions">
-          <K.Button variant="primary" size="lg" onClick={finish} autoFocus>{launch ? "Open Kanade" : "Finish"}</K.Button>
+          {info.quick && info.stay && <K.Button variant="ghost" size="lg" onClick={() => api.close()}>Close</K.Button>}
+          {(!info.quick || info.stay) && <K.Button variant="primary" size="lg" onClick={finish} autoFocus>{launch ? "Open Kanade" : "Finish"}</K.Button>}
         </div>
       </div>
     );
