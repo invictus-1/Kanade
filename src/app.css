@@ -580,6 +580,16 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .is-phone .song-sub { font-size: 11px; line-height: 14px; margin: 0; }
 .is-phone .transport { top: calc(var(--in-t) + 48px); gap: 0; padding: 2px calc(var(--in-r) + 14px) 4px calc(var(--in-l) + 14px); background: color-mix(in srgb, var(--surface) 94%, transparent); border-bottom: 1px solid var(--line); box-shadow: var(--shadow-md); animation: none; }
 .is-phone .player.is-clear .topbar, .is-phone .player.is-clear .transport { transform: translateY(-110px); opacity: 0; pointer-events: none; }
+/* The small tab that brings the bars down, and the one on them that sends them away. Easier to hit than it looks. */
+.is-phone .bars-tab { position: absolute; left: 50%; width: 76px; height: 40px; margin-left: -38px; padding: 0; border: 0; background: none; color: var(--ink); display: flex; align-items: flex-start; justify-content: center; -webkit-tap-highlight-color: transparent; }
+.is-phone .bars-tab::before { content: ""; position: absolute; z-index: -1; top: 0; left: 14px; right: 14px; height: 22px; box-sizing: border-box; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 11px 11px; background: color-mix(in srgb, var(--surface) 94%, transparent); }
+.is-phone .bars-tab svg { margin-top: 2px; }
+.is-phone .bars-tab.is-up { top: 100%; }
+.is-phone .bars-tab.is-up svg { transform: rotate(-90deg); }
+.is-phone .bars-tab.is-down { z-index: 5; top: var(--in-t); opacity: 0.7; transition: opacity var(--dur-smooth); }
+.is-phone .bars-tab.is-down::before { top: calc(-1 * var(--in-t)); height: calc(var(--in-t) + 22px); }
+.is-phone .bars-tab.is-down svg { transform: rotate(90deg); }
+.is-phone .player:not(.is-clear) .bars-tab.is-down { opacity: 0; pointer-events: none; }
 .is-phone .transport .kd-transport-row { grid-template-columns: auto auto minmax(0, 1fr); gap: 6px; }
 .is-phone .transport .kd-iconbtn { width: 40px; height: 40px; }
 .is-phone .kd-transport-controls { gap: 2px; }

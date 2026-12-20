@@ -101,7 +101,7 @@ Windows may warn that the installer is unrecognised, because it isn't code-signe
 `Kanade-<version>.apk`, on the same page, is Kanade for phones and tablets with Android 10 or newer. Open it on the phone, and allow the browser to install apps when Android asks.
 
 - Add songs with the **+** in the library: single files, or a folder with everything in it. Kanade keeps its own copies, so the originals stay where they are. Other apps can also open a song with Kanade or share it.
-- A song plays with the phone on its side. The buttons go away while it plays, and a tap on the notes brings them back. Play along on the screen's keys, with as many fingers as you like, or on a MIDI keyboard plugged into the phone.
+- A song plays with the phone on its side. The buttons go away as soon as it plays, and the small tab at the top brings them back. Play along on the screen's keys, with as many fingers as you like, or on a MIDI keyboard plugged into the phone.
 - The phone version has one piano, made smaller from the Accurate-Salamander. It comes with the app, so nothing is downloaded later.
 
 ### Updates

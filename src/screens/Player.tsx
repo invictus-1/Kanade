@@ -456,14 +456,16 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
   const names = useMemo<NameOptions>(() => ({ style: settings.nameStyle, accidentals: settings.accidentals }), [settings.nameStyle, settings.accidentals]);
   const ends = useMemo(() => endsBefore(song.notes), [song]);
 
-  // On a phone the notes have the whole screen: the bars lie over them, and go while the song plays. A tap on the
-  // notes brings them back for a moment.
+  // On a phone the notes have the whole screen: the bars lie over them, and go as soon as the song plays. A small
+  // button at the top brings them back for a moment; a touch on the notes doesn't, as that happens while playing.
   const [bars, setBars] = useState(true);
+  const playingNow = useRef(playing);
+  playingNow.current = playing;
   const barsTimer = useRef(0);
   const showBars = useCallback((on: boolean) => {
     clearTimeout(barsTimer.current);
     setBars(on);
-    if (on) barsTimer.current = window.setTimeout(() => setBars(false), 4000);
+    if (on && playingNow.current) barsTimer.current = window.setTimeout(() => setBars(false), 4000);
   }, []);
   // They stay for as long as a finger is on them, and while the note names' panel is open.
   const [namesOpen, setNamesOpen] = useState(false);
@@ -482,8 +484,8 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
     window.addEventListener("pointercancel", done, true);
   }, [showBars]);
   useEffect(() => () => { clearTimeout(barsTimer.current); letGoOfBars.current?.(); }, []);
-  useEffect(() => { if (isPhone && playing) showBars(true); }, [playing, showBars]);
-  const barsShown = !isPhone || !playing || bars || namesOpen;
+  useEffect(() => { if (isPhone) showBars(!playing); }, [playing, showBars]);
+  const barsShown = !isPhone || bars || namesOpen;
   const tapped = useRef<{ x: number; y: number; at: number } | null>(null);
   const onStageTap = !isPhone ? undefined : (e: React.PointerEvent) => {
     if ((e.target as Element).closest(".keys")) return;
@@ -491,7 +493,7 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
     else if (tapped.current) {
       const t = tapped.current;
       tapped.current = null;
-      if (playing && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 10 && performance.now() - t.at < 400) showBars(!bars);
+      if (playing && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 10 && performance.now() - t.at < 400) showBars(false);
     }
   };
 
@@ -596,7 +598,9 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
           </div>
         </div>
         {isPhone ? null : <StatusLine lv={lv} audio={audio} midiDevice={midiDevice} credit={current?.credit ?? null} />}
+        {isPhone ? <button className="bars-tab is-up" aria-label="Hide the bar" onClick={() => showBars(false)}><K.Icon name="chevron-right" size={16} /></button> : null}
       </footer>
+      {isPhone ? <button className="bars-tab is-down" aria-label="Show the bar" aria-hidden={barsShown} tabIndex={barsShown ? -1 : 0} onClick={() => showBars(true)}><K.Icon name="chevron-right" size={16} /></button> : null}
     </div>
   );
 }
