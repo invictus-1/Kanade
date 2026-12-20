@@ -109,14 +109,21 @@ extern "system" {
 type SubclassProc = unsafe extern "system" fn(*mut c_void, u32, usize, isize, usize, usize) -> isize;
 
 /// Any change in Windows' settings puts its own light or dark back, mostly without an event. This
-/// repaints right after. Call on the main thread.
+/// repaints right after. Call on the main thread. Also keeps Alt from opening the window's hidden menu.
 fn keep_title_bar(hwnd: *mut c_void) {
     unsafe extern "system" fn after(hwnd: *mut c_void, msg: u32, w: usize, l: isize, _: usize, _: usize) -> isize {
         const WM_SETTINGCHANGE: u32 = 0x1a;
         const WM_ENDSESSION: u32 = 0x16;
+        const WM_SYSCOMMAND: u32 = 0x112;
+        const SC_KEYMENU: usize = 0xF100;
         // Windows is signing out or shutting down, and ends Kanade without its usual way out.
         if msg == WM_ENDSESSION && w != 0 {
             problems::finish();
+        }
+        // Alt or F10 alone would open a menu nobody sees: the page then waits for it, and the next key is lost.
+        // Alt+Space, which has the space with it, still opens the one to move the window with.
+        if msg == WM_SYSCOMMAND && w & 0xFFF0 == SC_KEYMENU && l == 0 {
+            return 0;
         }
         let done = DefSubclassProc(hwnd, msg, w, l);
         if msg == WM_SETTINGCHANGE {

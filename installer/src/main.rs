@@ -8,6 +8,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod alt;
 mod download;
 mod payload;
 mod system;
@@ -854,6 +855,7 @@ fn main() {
                 .background_color(tauri::window::Color(11, 10, 8, 255))
                 .data_directory(webview_data)
                 .build()?;
+            alt::opens_no_menu(&window);
             // The page shows the window once it has painted; this is the fallback.
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(2500));
