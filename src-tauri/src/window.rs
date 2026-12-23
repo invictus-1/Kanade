@@ -119,6 +119,32 @@ extern "system" {
     fn SetWindowSubclass(hwnd: *mut c_void, proc: SubclassProc, id: usize, data: usize) -> i32;
     fn DefSubclassProc(hwnd: *mut c_void, msg: u32, w: usize, l: isize) -> isize;
 }
+/// Another program can hide the window behind Tauri's back. Tauri still counts it as shown then, and its show() does
+/// nothing.
+pub fn unhide(window: *mut c_void) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+        fn ShowWindow(hwnd: *mut c_void, how: i32) -> i32;
+    }
+    unsafe {
+        if IsWindowVisible(window) == 0 {
+            ShowWindow(window, 5);
+        }
+    }
+}
+
+/// Tries again until it works or the time is up, and then gives the last error.
+pub fn patiently<T, E>(most: std::time::Duration, pause: std::time::Duration, mut attempt: impl FnMut() -> Result<T, E>) -> Result<T, E> {
+    let start = std::time::Instant::now();
+    loop {
+        match attempt() {
+            Err(_) if start.elapsed() < most => std::thread::sleep(pause),
+            r => return r,
+        }
+    }
+}
+
 type SubclassProc = unsafe extern "system" fn(*mut c_void, u32, usize, isize, usize, usize) -> isize;
 
 /// Writes the window's place when Windows shuts down.

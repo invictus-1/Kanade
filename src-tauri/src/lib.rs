@@ -29,6 +29,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 #[cfg(windows)]
+use std::time::Duration;
+#[cfg(windows)]
 use tauri::Emitter;
 use tauri::{Manager, State};
 
@@ -688,6 +690,9 @@ fn second_instance(app: &tauri::AppHandle, args: Vec<String>, cwd: String) {
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.unminimize();
         let _ = main.show();
+        if let Ok(h) = main.hwnd() {
+            window::unhide(h.0);
+        }
         let _ = main.set_focus();
     }
     if wants_settings(args.iter().skip(1).cloned()) {
@@ -697,6 +702,14 @@ fn second_instance(app: &tauri::AppHandle, args: Vec<String>, cwd: String) {
         let drop = serde_json::json!({ "paths": [path], "position": { "x": 0, "y": 0 } });
         let _ = app.emit_to(tauri::EventTarget::labeled("main"), "tauri://drag-drop", drop);
     }
+}
+
+/// The window as tauri.conf.json (or the phone's own file) describes it.
+fn make_window(app: &tauri::App) -> tauri::Result<()> {
+    if let Some(main) = app.config().app.windows.iter().find(|w| w.label == "main") {
+        tauri::WebviewWindowBuilder::from_config(app.handle(), main)?.build()?;
+    }
+    Ok(())
 }
 
 /// Async and on a worker thread: right after the start, the output may still be opening.
@@ -794,6 +807,9 @@ pub fn run() {
         .setup(|app| {
             // First, so whatever fails from here on is noted.
             let crashed = app.path().app_local_data_dir().is_ok_and(|d| problems::start(&d.join("Problems")));
+            // Right after its processes were ended, WebView2 can refuse a window for some seconds.
+            #[cfg(windows)]
+            window::patiently(Duration::from_secs(30), Duration::from_millis(500), || make_window(app))?;
             // The audio engine starts here, after the single-instance check, so a second
             // copy that is about to hand over never opens the audio device.
             let (engine, engine_error) = match Engine::start() {
@@ -839,9 +855,7 @@ pub fn run() {
             // Only now, with everything there: on Android the page runs beside this, and what it asks before the
             // state is there is refused. It asked for the piano and the songs once, and never got them.
             #[cfg(not(windows))]
-            if let Some(main) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() {
-                tauri::WebviewWindowBuilder::from_config(app.handle(), &main)?.build()?;
-            }
+            make_window(app)?;
             // The window starts hidden; it's shown once its size and place are back.
             #[cfg(windows)]
             if let Some(main) = app.get_webview_window("main") {
