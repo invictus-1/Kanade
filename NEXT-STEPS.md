@@ -84,6 +84,4 @@ The same engine and the same page as on Windows; `src/phone.ts` (`isPhone`, `bri
 - Piano realism settings: Accurate-Salamander's CC20–24 (sampled release, hammer, pedal noise, resonance).
 - Output settings: device picker, buffer size, WASAPI exclusive mode, ASIO.
 - General MIDI for non-piano tracks (FluidSynth + a GM SoundFont).
-- Self-host the fonts (the design system's Google Fonts import needs internet).
 - Sign the installer and app (an unsigned exe makes SmartScreen warn on first run).
-- A single running instance, so opening a second MIDI file from Explorer goes to the open window.
