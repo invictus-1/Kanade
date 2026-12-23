@@ -158,19 +158,29 @@ impl Cache {
     }
 }
 
-/// A path as Windows compares it: case and slash direction don't matter, so the same file
+/// A path as the system compares it: on Windows case and slash direction don't matter, so the same file
 /// reached two ways is one song with one cache entry. Display keeps the original path.
 fn key(p: &Path) -> String {
-    p.to_string_lossy().replace('/', "\\").to_lowercase()
+    key_on(p, cfg!(windows))
+}
+
+/// On a phone "Song.mid" and "song.mid" are two files.
+fn key_on(p: &Path, windows: bool) -> String {
+    let k = p.to_string_lossy().replace('/', "\\");
+    if windows { k.to_lowercase() } else { k }
 }
 
 pub fn is_midi(p: &Path) -> bool {
     p.extension().map(|x| matches!(x.to_ascii_lowercase().to_str(), Some("mid" | "midi" | "kar"))).unwrap_or(false)
 }
 
+/// A MIDI file, its size and when it changed.
+type Found = (PathBuf, u64, u64);
+
 /// Collects MIDI files under `dir`. `budget` is the number of entries still allowed to be
-/// looked at, so a walk through an enormous tree stops.
-fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize, budget: &mut usize) {
+/// looked at, so a walk through an enormous tree stops. Size and date come with the folder's list:
+/// asking for them file by file takes long on a network drive.
+fn walk(dir: &Path, out: &mut Vec<Found>, depth: usize, budget: &mut usize) {
     if depth > 12 {
         return;
     }
@@ -187,16 +197,16 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: usize, budget: &mut usize) {
         }
         match e.file_type() {
             Ok(t) if t.is_dir() => walk(&p, out, depth + 1, budget),
-            Ok(t) if t.is_file() && is_midi(&p) => out.push(p),
+            Ok(t) if t.is_file() && is_midi(&p) => {
+                let (size, modified) = e
+                    .metadata()
+                    .map(|m| (m.len(), m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)))
+                    .unwrap_or((0, 0));
+                out.push((p, size, modified));
+            }
             _ => {}
         }
     }
-}
-
-fn stamp(p: &Path) -> (u64, u64) {
-    std::fs::metadata(p)
-        .map(|m| (m.len(), m.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0)))
-        .unwrap_or((0, 0))
 }
 
 /// Why a file couldn't be read. `lasting`: it's the file itself, so it needn't be tried again
@@ -206,12 +216,11 @@ struct Unread {
     lasting: bool,
 }
 
-fn read_song(path: &Path, root: &Path) -> Result<SongInfo, Unread> {
+fn read_song((path, root, _, size, modified): &Todo) -> Result<SongInfo, Unread> {
     let song = midi::load(path).map_err(|e| Unread { error: e.to_string(), lasting: !e.is::<std::io::Error>() })?;
     if song.notes.is_empty() {
         return Err(Unread { error: "no notes".into(), lasting: true });
     }
-    let (size, modified) = stamp(path);
     let hands_from_file = song.notes.iter().any(|n| (n.hand == Hand::Left && n.key >= 60) || (n.hand == Hand::Right && n.key < 60));
     Ok(SongInfo {
         path: path.display().to_string(),
@@ -226,8 +235,8 @@ fn read_song(path: &Path, root: &Path) -> Result<SongInfo, Unread> {
         low: song.notes.iter().map(|n| n.key).min().unwrap_or(60),
         high: song.notes.iter().map(|n| n.key).max().unwrap_or(72),
         hands_from_file,
-        size,
-        modified,
+        size: *size,
+        modified: *modified,
     })
 }
 
@@ -243,8 +252,8 @@ type Todo = (PathBuf, PathBuf, String, u64, u64);
 
 /// Reads one file; a panic in the MIDI reader is caught here and counts as a failed file,
 /// so one bad file can't lose the rest of its thread's share.
-fn read_song_safely(path: &Path, root: &Path) -> Result<SongInfo, Unread> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_song(path, root))).unwrap_or_else(|_| Err(Unread { error: "the file couldn't be read".into(), lasting: true }))
+fn read_song_safely(file: &Todo) -> Result<SongInfo, Unread> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_song(file))).unwrap_or_else(|_| Err(Unread { error: "the file couldn't be read".into(), lasting: true }))
 }
 
 pub fn scan(folders: &[String], cache: &mut Cache, force: bool) -> Library {
@@ -270,13 +279,12 @@ pub fn scan(folders: &[String], cache: &mut Cache, force: bool) -> Library {
         let mut unlimited = usize::MAX;
         walk(&root, &mut files, 0, &mut unlimited);
         let mut count = 0;
-        for file in files {
+        for (file, size, modified) in files {
             let key = key(&file);
             if !seen.insert(key.clone()) {
                 continue; // the same file under two library folders
             }
             count += 1;
-            let (size, modified) = stamp(&file);
             if !force {
                 if let Some(c) = cache.songs.get(&key).filter(|c| c.size == size && c.modified == modified) {
                     let mut c = c.clone();
@@ -304,7 +312,7 @@ pub fn scan(folders: &[String], cache: &mut Cache, force: bool) -> Library {
         let handles: Vec<_> = todo
             .chunks(chunk)
             .enumerate()
-            .map(|(n, part)| s.spawn(move || part.iter().enumerate().map(|(i, (f, r, ..))| (n * chunk + i, read_song_safely(f, r))).collect::<Vec<_>>()))
+            .map(|(n, part)| s.spawn(move || part.iter().enumerate().map(|(i, file)| (n * chunk + i, read_song_safely(file))).collect::<Vec<_>>()))
             .collect();
         handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
     });
@@ -355,9 +363,11 @@ pub struct FolderSuggestion {
 
 /// Folders that commonly hold MIDI files and actually contain some.
 pub fn suggest(candidates: Vec<PathBuf>) -> Vec<FolderSuggestion> {
+    let mut seen = std::collections::HashSet::new();
     candidates
         .into_iter()
-        .filter(|p| p.is_dir())
+        // "MIDI" and "Midi" are one folder on Windows.
+        .filter(|p| seen.insert(key(p)) && p.is_dir())
         .filter_map(|p| {
             // Candidates include the whole Music folder: look at no more than this many entries.
             let mut budget = 20_000;
@@ -399,6 +409,39 @@ mod tests {
         assert_eq!(second.from_cache, second.songs.len());
         assert_eq!(first.songs.len(), second.songs.len());
         let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn capitals_tell_two_songs_apart_only_on_a_phone() {
+        let same = |windows| key_on(Path::new("/songs/Song.mid"), windows) == key_on(Path::new("/songs/song.mid"), windows);
+        assert!(same(true) && !same(false));
+    }
+
+    #[test]
+    fn size_and_date_come_with_the_list() {
+        let dir = std::env::temp_dir().join(format!("kanade-library-list-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let song = dir.join("song.mid");
+        std::fs::write(&song, b"MThd\0\0\0\x06\0\0\0\x01\x01\xE0MTrk\0\0\0\x0D\0\x90\x3C\x50\x83\x60\x80\x3C\0\0\xFF\x2F\0").unwrap();
+        let date = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        std::fs::OpenOptions::new().write(true).open(&song).unwrap().set_modified(date).unwrap();
+        let mut found = Vec::new();
+        walk(&dir, &mut found, 0, &mut 10);
+        let read = scan(&[dir.display().to_string()], &mut Cache::new(None), false);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(found, vec![(song, 35, 1_600_000_000)]);
+        assert_eq!((read.songs[0].size, read.songs[0].modified), (35, 1_600_000_000));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_folder_is_suggested_once() {
+        let dir = std::env::temp_dir().join(format!("kanade-library-twice-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("MIDI")).unwrap();
+        std::fs::write(dir.join("MIDI/song.mid"), b"x").unwrap();
+        let found = suggest(vec![dir.join("MIDI"), dir.join("Midi")]);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(found.len(), 1);
     }
 
     /// A song another program holds open is missing for now, not for good.

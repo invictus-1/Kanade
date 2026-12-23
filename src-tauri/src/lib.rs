@@ -381,7 +381,6 @@ async fn suggest_folders(app: tauri::AppHandle, state: State<'_, AppState>) -> R
     if let Some(songs) = state.songs_dir.clone() {
         candidates.push(songs);
     }
-    candidates.dedup();
     tauri::async_runtime::spawn_blocking(move || library::suggest(candidates)).await.map_err(|e| e.to_string())
 }
 
@@ -801,10 +800,13 @@ pub fn run() {
             };
             // The library cache lives with the app's other caches; bump the name when its format changes.
             let cache_dir = app.path().app_cache_dir().ok();
-            if let Some(dir) = &cache_dir {
-                let _ = std::fs::remove_file(dir.join("library-v1.json"));
+            // The same when songs are read differently: v3 cuts long titles and counts equal notes once.
+            for old in ["library-v1.json", "library-v2.json"] {
+                if let Some(dir) = &cache_dir {
+                    let _ = std::fs::remove_file(dir.join(old));
+                }
             }
-            let file = cache_dir.map(|d| d.join("library-v2.json"));
+            let file = cache_dir.map(|d| d.join("library-v3.json"));
             #[cfg(windows)]
             let (instruments_dir, songs_dir) = {
                 let elsewhere = may_look_elsewhere(&app.config().identifier, cfg!(debug_assertions));

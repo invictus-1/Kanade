@@ -6,6 +6,7 @@ import { fmtTime, noteName } from "../keys";
 import { bridge, isPhone } from "../phone";
 import { live, useLive, type Live } from "../live";
 import { fmtDuration, LEVELS, useStored, type ProgressMap, type Recent, type SongProgress } from "../store";
+import { buildTree, byName, type FolderNode } from "../tree";
 import type { Toast } from "../App";
 
 type Scope = { kind: "all" } | { kind: "recent" } | { kind: "fav" } | { kind: "folder"; root: string; folder: string };
@@ -22,9 +23,6 @@ export const LIBRARY_VIEW: LibraryView = { scope: { kind: "all" }, query: "", so
 /** Songs in a folder and its subfolders: how many, how hard, how long, the newest, and how many at each level. */
 interface FolderStats { n: number; score: number; duration: number; newest: number; levels: number[] }
 const NO_STATS: FolderStats = { n: 0, score: 0, duration: 0, newest: 0, levels: [0, 0, 0, 0, 0] };
-/** One collator for every name comparison: much quicker than localeCompare with options each time. */
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-const byName = (a: string, b: string) => collator.compare(a, b);
 
 /** Each sort's natural order and what clicking it again gives. */
 const SORTS: { value: Sort; label: string; up: string; down: string }[] = [
@@ -58,33 +56,6 @@ interface Props {
   /** On a phone: takes a song or a folder out of Kanade. */
   onRemove?: (path: string) => void;
   toast: Toast;
-}
-
-interface FolderNode { root: string; folder: string; name: string; count: number; children: FolderNode[] }
-
-function buildTree(lib: LibraryData): FolderNode[] {
-  return lib.roots.map((r) => {
-    const top: FolderNode = { root: r.path, folder: "", name: r.name, count: 0, children: [] };
-    for (const s of lib.songs) {
-      if (s.root !== r.path) continue;
-      top.count++;
-      let node = top;
-      const parts = s.folder ? s.folder.split("/") : [];
-      parts.forEach((p, i) => {
-        const folder = parts.slice(0, i + 1).join("/");
-        let child = node.children.find((c) => c.folder === folder);
-        if (!child) node.children.push((child = { root: r.path, folder, name: p, count: 0, children: [] }));
-        child.count++;
-        node = child;
-      });
-    }
-    const sort = (n: FolderNode) => {
-      n.children.sort((a, b) => byName(a.name, b.name));
-      n.children.forEach(sort);
-    };
-    sort(top);
-    return top;
-  });
 }
 
 const findNode = (tree: FolderNode[], root: string, folder: string): FolderNode | null => {
