@@ -1,8 +1,8 @@
 //! Updates from GitHub. Checks the latest release and, on request, downloads its web
 //! installer, checks it against the SHA-256 GitHub publishes for it and against the 生活 Suite's
 //! own signature (`<file>.sig`, so a file swapped on GitHub is refused too), and runs it with
-//! `--update`: Setup then waits for Kanade to close, installs over it (keeping the pianos,
-//! settings and progress) and opens Kanade again.
+//! `--update --stay`: Setup then waits for Kanade to close, installs over it (keeping the pianos,
+//! settings and progress) and offers to open Kanade again.
 
 use crate::problem_list::Problem;
 use crate::problems::{note, Detail};
@@ -285,7 +285,8 @@ fn stage(parent: &Path, version: &str, data: &[u8]) -> std::io::Result<(PathBuf,
 
 /// Removes the folders earlier updates left in `parent`: `kanade-update-<process>-<time>`, real folders (not links)
 /// that hold only the setup they were made for. A setup that is still running keeps its folder.
-fn clear_old_updates(parent: &Path) {
+/// Also asked at every start, so the last update's download doesn't wait for the next one.
+pub fn clear_old_updates(parent: &Path) {
     use std::fs;
     use std::os::windows::fs::MetadataExt;
     let number = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());

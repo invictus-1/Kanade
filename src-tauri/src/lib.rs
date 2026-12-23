@@ -798,6 +798,8 @@ pub fn run() {
                     (None, Some(e.to_string()))
                 }
             };
+            #[cfg(windows)]
+            std::thread::spawn(|| update::clear_old_updates(&std::env::temp_dir()));
             // The library cache lives with the app's other caches; bump the name when its format changes.
             let cache_dir = app.path().app_cache_dir().ok();
             // The same when songs are read differently: v3 cuts long titles and counts equal notes once.
