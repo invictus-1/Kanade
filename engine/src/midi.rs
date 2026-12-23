@@ -2,8 +2,9 @@
 //! note list (with hand assignment) for the falling-notes view.
 
 use anyhow::bail;
-use midly::{MetaMessage, MidiMessage, Smf, Timing, TrackEventKind};
+use midly::{Format, MetaMessage, MidiMessage, Smf, Timing, TrackEventKind};
 use std::collections::{HashMap, VecDeque};
+use std::io::Read;
 use std::path::Path;
 
 /// Bigger files are refused unread. Real piano MIDI is well under 1 MB; even
@@ -18,6 +19,11 @@ const BIG: u64 = 2 * 1024 * 1024;
 pub const MAX_SECONDS: f64 = 6.0 * 60.0 * 60.0;
 /// The tempo a file gets when it names none, or names an impossible one.
 const DEFAULT_TEMPO: u32 = 500_000;
+/// Titles and track names: this much of one is read, and this much kept.
+const MAX_TEXT_BYTES: usize = 512;
+const MAX_TEXT_CHARS: usize = 200;
+/// How long the pedal may hold the last notes after the last key went up.
+pub const MAX_RING: f64 = 8.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hand {
@@ -47,6 +53,8 @@ pub enum EventKind {
 pub struct Event {
     /// Seconds from the start of the song at 100% tempo.
     pub time: f64,
+    /// For a note-off, when its note started; otherwise the same as `time`.
+    pub began: f64,
     pub kind: EventKind,
     /// Which hand plays it, for notes; practice mode mutes the hands the player takes.
     pub hand: Option<Hand>,
@@ -68,6 +76,8 @@ pub struct Song {
     pub subtitle: Option<String>,
     /// End of the last note, in seconds.
     pub duration: f64,
+    /// Until when it sounds: `duration`, or a little later while the pedal still holds the last notes.
+    pub end: f64,
     /// Sorted by time; note-offs sort before note-ons at the same instant.
     pub events: Vec<Event>,
     /// Sorted by start.
@@ -150,14 +160,25 @@ impl TempoMap {
 
 pub fn load(path: &Path) -> anyhow::Result<Song> {
     static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let size = std::fs::metadata(path)?.len();
+    let file = std::fs::File::open(path)?;
+    let size = file.metadata()?.len();
     if size > MAX_FILE_BYTES {
         bail!("the file is too big to be a MIDI song");
     }
     let _turn = (size > BIG).then(|| TURN.lock().unwrap_or_else(|e| e.into_inner()));
-    let bytes = std::fs::read(path)?;
+    let bytes = read_all(file)?;
     let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "Untitled".into());
     parse(&bytes, &stem)
+}
+
+/// Reads to the end, but never more than a song may have, whatever size was given before.
+fn read_all(source: impl Read) -> anyhow::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    source.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        bail!("the file is too big to be a MIDI song");
+    }
+    Ok(bytes)
 }
 
 /// Turns a file name into a display title: underscores become spaces.
@@ -174,14 +195,23 @@ pub fn clean_name(stem: &str) -> String {
 /// Decodes text from a MIDI meta event. Files in the wild use UTF-8, Shift-JIS,
 /// GBK, EUC-JP, Big5, EUC-KR or Windows-1252 with no marker saying which, so
 /// every candidate is scored by how much real text (kana, CJK, Latin) it yields.
+/// Of a very long text only the beginning is kept.
 pub fn decode_text(raw: &[u8]) -> Option<String> {
     let raw = raw.split(|b| *b == 0).next().unwrap_or(raw);
     if raw.is_empty() {
         return None;
     }
-    if let Ok(s) = std::str::from_utf8(raw) {
-        return Some(s.trim().to_string()).filter(|s| !s.is_empty());
+    let cut = raw.len() > MAX_TEXT_BYTES;
+    let raw = &raw[..raw.len().min(MAX_TEXT_BYTES)];
+    let tidy = |s: &str| Some(s.trim().chars().take(MAX_TEXT_CHARS).collect::<String>()).filter(|s| !s.is_empty());
+    match std::str::from_utf8(raw) {
+        Ok(s) => return tidy(s),
+        // The cut went through a letter: the text up to it is fine.
+        Err(e) if cut && e.error_len().is_none() => return tidy(&String::from_utf8_lossy(&raw[..e.valid_up_to()])),
+        Err(_) => {}
     }
+    // A letter has up to 3 bytes in these encodings, so a cut can leave 1 or 2 of them.
+    let ends = if cut { 3 } else { 1 };
     let score = |s: &str| -> f64 {
         let hangul = s.chars().filter(|c| ('\u{AC00}'..='\u{D7AF}').contains(c)).count() as f64;
         let han = s.chars().filter(|c| ('\u{4E00}'..='\u{9FFF}').contains(c)).count() as f64;
@@ -212,15 +242,16 @@ pub fn decode_text(raw: &[u8]) -> Option<String> {
     ];
     candidates
         .iter()
-        .filter_map(|enc| enc.decode_without_bom_handling_and_without_replacement(raw).map(|c| c.into_owned()))
+        .filter_map(|enc| {
+            (0..ends).find_map(|less| enc.decode_without_bom_handling_and_without_replacement(&raw[..raw.len() - less]).map(|c| c.into_owned()))
+        })
         .map(|s| (score(&s), s))
         // On a tie the earlier (more common) encoding wins.
         .fold(None::<(f64, String)>, |best, c| match best {
             Some(b) if b.0 >= c.0 => Some(b),
             _ => Some(c),
         })
-        .map(|(_, s)| s.trim().to_string())
-        .filter(|s| !s.is_empty())
+        .and_then(|(_, s)| tidy(&s))
 }
 
 fn has_kana(s: &str) -> bool {
@@ -269,7 +300,14 @@ pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
     if bytes.len() as u64 > BIG && midly::parse(bytes)?.1.flatten().map(|track| track.count()).sum::<usize>() > MAX_EVENTS {
         bail!("the file has too many notes to play");
     }
-    let smf = Smf::parse(bytes)?;
+    let mut smf = Smf::parse(bytes)?;
+    if smf.header.format == Format::Sequential {
+        // Each track is a song of its own. The first one with notes is played.
+        let has_notes = |kind: &TrackEventKind| matches!(kind, TrackEventKind::Midi { channel, message: MidiMessage::NoteOn { vel, .. } } if channel.as_int() != DRUM_CHANNEL && vel.as_int() > 0);
+        if let Some(i) = smf.tracks.iter().position(|t| t.iter().any(|e| has_notes(&e.kind))) {
+            smf.tracks = vec![smf.tracks.swap_remove(i)];
+        }
+    }
 
     // Pass 1: tempo changes from every track (type 1 files keep them in track 0).
     let mut tempo_changes = Vec::new();
@@ -291,12 +329,14 @@ pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
     let mut tracks = Vec::new();
     // (track, channel) of each event, until hands are known.
     let mut event_parts: Vec<(usize, u8)> = Vec::new();
+    // Where each note's note-on and note-off are in `events`.
+    let mut note_events: Vec<(usize, usize)> = Vec::new();
     let mut title = None;
     for (ti, track) in smf.tracks.iter().enumerate() {
         let mut tick = 0u64;
         let mut name = String::new();
         // Notes struck and not yet released, oldest first, per (channel, key).
-        let mut open: HashMap<(u8, u8), VecDeque<(f64, u8)>> = HashMap::new();
+        let mut open: HashMap<(u8, u8), VecDeque<(f64, u8, usize)>> = HashMap::new();
         let mut count = 0usize;
         for ev in track {
             tick += ev.delta.as_int() as u64;
@@ -313,18 +353,19 @@ pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
                     match message {
                         MidiMessage::NoteOn { key, vel } if vel.as_int() > 0 => {
                             let (k, v) = (key.as_int(), vel.as_int());
-                            events.push(Event { time, kind: EventKind::NoteOn { key: k, velocity: v }, hand: None });
+                            open.entry((ch, k)).or_default().push_back((time, v, events.len()));
+                            events.push(Event { time, began: time, kind: EventKind::NoteOn { key: k, velocity: v }, hand: None });
                             event_parts.push((ti, ch));
-                            open.entry((ch, k)).or_default().push_back((time, v));
                         }
                         MidiMessage::NoteOn { key, .. } | MidiMessage::NoteOff { key, .. } => {
                             let k = key.as_int();
                             if let Some(stack) = open.get_mut(&(ch, k)) {
-                                if let Some((start, v)) = stack.pop_front() {
+                                if let Some((start, v, on)) = stack.pop_front() {
                                     // A note released the instant it starts would sort before its own
                                     // note-on and hang; give it the shortest length the view shows.
                                     let off = if time > start { time } else { start + 0.02 };
-                                    events.push(Event { time: off, kind: EventKind::NoteOff { key: k }, hand: None });
+                                    note_events.push((on, events.len()));
+                                    events.push(Event { time: off, began: start, kind: EventKind::NoteOff { key: k }, hand: None });
                                     event_parts.push((ti, ch));
                                     notes.push(Note { key: k, start, dur: (time - start).max(0.02), velocity: v, track: ti, channel: ch, hand: Hand::Right });
                                     count += 1;
@@ -332,7 +373,7 @@ pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
                             }
                         }
                         MidiMessage::Controller { controller, value } if PEDALS.contains(&controller.as_int()) => {
-                            events.push(Event { time, kind: EventKind::Control { cc: controller.as_int(), value: value.as_int() }, hand: None });
+                            events.push(Event { time, began: time, kind: EventKind::Control { cc: controller.as_int(), value: value.as_int() }, hand: None });
                             event_parts.push((ti, ch));
                         }
                         _ => {}
@@ -344,8 +385,9 @@ pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
         // Close notes the file never released.
         let end = map.seconds(tick);
         for ((ch, k), stack) in open {
-            for (start, v) in stack {
-                events.push(Event { time: end.max(start + 0.25), kind: EventKind::NoteOff { key: k }, hand: None });
+            for (start, v, on) in stack {
+                note_events.push((on, events.len()));
+                events.push(Event { time: end.max(start + 0.25), began: start, kind: EventKind::NoteOff { key: k }, hand: None });
                 event_parts.push((ti, ch));
                 notes.push(Note { key: k, start, dur: (end - start).max(0.25), velocity: v, track: ti, channel: ch, hand: Hand::Right });
                 count += 1;
@@ -364,18 +406,18 @@ pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
         }
     }
 
-    // Stable order: by time, note-offs first so a re-struck key releases before it sounds again.
-    let rank = |k: &EventKind| match k {
-        EventKind::NoteOff { .. } => 0,
-        EventKind::Control { .. } => 1,
-        EventKind::NoteOn { .. } => 2,
-    };
-    events.sort_by(|a, b| a.time.total_cmp(&b.time).then(rank(&a.kind).cmp(&rank(&b.kind))));
+    merge_doubles(&mut notes, &mut events, &mut tracks, &note_events);
+
+    // Stable order: by time, note-ons last so a re-struck key releases before it sounds again.
+    // Pedals and note-offs keep the file's order: a pedal pressed just before a key goes up holds it.
+    let strikes = |k: &EventKind| matches!(k, EventKind::NoteOn { .. });
+    events.sort_by(|a, b| a.time.total_cmp(&b.time).then(strikes(&a.kind).cmp(&strikes(&b.kind))));
     notes.sort_by(|a, b| a.start.total_cmp(&b.start).then(a.key.cmp(&b.key)));
     let duration = notes.iter().map(|n| n.start + n.dur).fold(0.0, f64::max);
     if !duration.is_finite() || duration > MAX_SECONDS {
         bail!("the file's timing puts its notes hours apart, so it can't be played");
     }
+    let end = ring_end(&events, duration);
     // Pedal changes after the last note would keep playback going in silence.
     events.retain(|e| !matches!(e.kind, EventKind::Control { .. }) || e.time <= duration);
 
@@ -384,6 +426,7 @@ pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
         subtitle: title.and_then(|t| useful_subtitle(&t, &display)),
         title: display,
         duration,
+        end,
         events,
         notes,
         tracks,
@@ -392,6 +435,53 @@ pub fn parse(bytes: &[u8], file_stem: &str) -> anyhow::Result<Song> {
     };
     song.prepare();
     Ok(song)
+}
+
+/// The same key struck several times at one moment by one hand sounds and looks like one note. Keeps the
+/// longest, as loud as the loudest: a crafted file could hand the piano a hundred thousand of them at once.
+fn merge_doubles(notes: &mut Vec<Note>, events: &mut Vec<Event>, tracks: &mut [TrackInfo], note_events: &[(usize, usize)]) {
+    let mut order: Vec<usize> = (0..notes.len()).collect();
+    let place = |n: &Note| (n.key, n.hand == Hand::Right);
+    order.sort_by(|&a, &b| {
+        let (a, b) = (&notes[a], &notes[b]);
+        a.start.total_cmp(&b.start).then(place(a).cmp(&place(b))).then(b.dur.total_cmp(&a.dur))
+    });
+    let mut note_goes = vec![false; notes.len()];
+    let mut event_goes = vec![false; events.len()];
+    let mut kept: Option<usize> = None;
+    for i in order {
+        match kept {
+            Some(k) if notes[k].start == notes[i].start && place(&notes[k]) == place(&notes[i]) => {
+                let loudest = notes[k].velocity.max(notes[i].velocity);
+                notes[k].velocity = loudest;
+                events[note_events[k].0].kind = EventKind::NoteOn { key: notes[k].key, velocity: loudest };
+                tracks[notes[i].track].notes -= 1;
+                note_goes[i] = true;
+                event_goes[note_events[i].0] = true;
+                event_goes[note_events[i].1] = true;
+            }
+            _ => kept = Some(i),
+        }
+    }
+    let mut goes = note_goes.into_iter();
+    notes.retain(|_| !goes.next().unwrap_or(false));
+    let mut goes = event_goes.into_iter();
+    events.retain(|_| !goes.next().unwrap_or(false));
+}
+
+/// Until when the song sounds: to the pedal's release if it is down when the last key goes up.
+fn ring_end(events: &[Event], duration: f64) -> f64 {
+    let mut down = false;
+    for e in events {
+        if let EventKind::Control { cc: 64, value } = e.kind {
+            if e.time <= duration {
+                down = value >= 64;
+            } else if value < 64 && down {
+                return e.time.min(duration + MAX_RING);
+            }
+        }
+    }
+    if down { duration + MAX_RING } else { duration }
 }
 
 /// Hands come from the file's parts: a part is one track's notes on one channel.
@@ -454,13 +544,21 @@ impl Song {
             }
         }
         let practice = |takes: &dyn Fn(Hand) -> bool| {
-            let expected: Vec<(f64, u8)> = self.notes.iter().filter(|n| takes(n.hand)).map(|n| (n.start, n.key)).collect();
+            let mut expected: Vec<(f64, u8)> = Vec::new();
             let mut gates: Vec<(f64, usize, usize)> = Vec::new();
-            for (i, &(t, _)) in expected.iter().enumerate() {
+            for n in self.notes.iter().filter(|n| takes(n.hand)) {
+                let i = expected.len();
                 match gates.last_mut() {
-                    Some(g) if t - g.0 < CHORD => g.2 = i + 1,
-                    _ => gates.push((t, i, i + 1)),
+                    Some(g) if n.start - g.0 < CHORD => {
+                        // A key two voices share is struck once.
+                        if expected[g.1..].iter().any(|e| e.1 == n.key) {
+                            continue;
+                        }
+                        g.2 = i + 1;
+                    }
+                    _ => gates.push((n.start, i, i + 1)),
                 }
+                expected.push((n.start, n.key));
             }
             PracticeNotes { expected, gates }
         };
@@ -492,17 +590,25 @@ mod tests {
 
     /// A one-track file: `division` is the header's timing word; events are (delta, bytes).
     fn smf(division: [u8; 2], events: &[(u32, &[u8])]) -> Vec<u8> {
-        let mut track = Vec::new();
-        for (d, bytes) in events {
-            vlq(*d, &mut track);
-            track.extend_from_slice(bytes);
-        }
-        track.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
-        let mut f = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01".to_vec();
+        smf_of(0, division, &[events])
+    }
+
+    /// The same with a format and several tracks.
+    fn smf_of(format: u8, division: [u8; 2], tracks: &[&[(u32, &[u8])]]) -> Vec<u8> {
+        let mut f = b"MThd\x00\x00\x00\x06\x00".to_vec();
+        f.extend_from_slice(&[format, 0, tracks.len() as u8]);
         f.extend_from_slice(&division);
-        f.extend_from_slice(b"MTrk");
-        f.extend_from_slice(&(track.len() as u32).to_be_bytes());
-        f.extend(track);
+        for events in tracks {
+            let mut track = Vec::new();
+            for (d, bytes) in *events {
+                vlq(*d, &mut track);
+                track.extend_from_slice(bytes);
+            }
+            track.extend_from_slice(&[0x00, 0xFF, 0x2F, 0x00]);
+            f.extend_from_slice(b"MTrk");
+            f.extend_from_slice(&(track.len() as u32).to_be_bytes());
+            f.extend(track);
+        }
         f
     }
 
@@ -540,11 +646,83 @@ mod tests {
     }
 
     #[test]
-    fn pedal_changes_after_the_last_note_are_dropped() {
-        let f = smf(PPQ_480, &[(0, &[0xB0, 64, 127]), (0, &[0x90, 60, 80]), (480, &[0x80, 60, 0]), (4800, &[0xB0, 64, 0])]);
-        let s = parse(&f, "x").unwrap();
-        assert!(s.events.iter().all(|e| e.time <= s.duration));
+    fn the_pedal_holds_the_last_notes_for_a_while() {
+        // The key goes up at 0.5 s, the pedal at 3 s.
+        let held = |up: u32| parse(&smf(PPQ_480, &[(0, &[0xB0, 64, 127]), (0, &[0x90, 60, 80]), (480, &[0x80, 60, 0]), (up, &[0xB0, 64, 0])]), "x").unwrap();
+        let s = held(2400);
+        assert!((s.duration - 0.5).abs() < 1e-9 && (s.end - 3.0).abs() < 1e-9, "ends at {}", s.end);
+        // Pedal changes after the last note would keep playback going in silence: only the end is kept.
         assert_eq!(s.index.pedals[0], vec![(0, 127)]);
+        assert!(s.events.iter().all(|e| e.time <= s.duration));
+        let s = held(48_000);
+        assert!((s.end - 8.5).abs() < 1e-9, "ends at {}", s.end);
+        // And without the pedal, later changes of it don't count.
+        let s = parse(&smf(PPQ_480, &[(0, &[0x90, 60, 80]), (480, &[0x80, 60, 0]), (480, &[0xB0, 64, 127]), (480, &[0xB0, 64, 0])]), "x").unwrap();
+        assert!(s.end == s.duration && s.index.pedals[0].is_empty());
+    }
+
+    #[test]
+    fn a_pedal_pressed_as_a_note_ends_comes_first() {
+        let s = parse(&smf(PPQ_480, &[(0, &[0x90, 60, 80]), (480, &[0xB0, 64, 127]), (0, &[0x80, 60, 0])]), "x").unwrap();
+        assert!(matches!(s.events[1].kind, EventKind::Control { .. }), "{:?}", s.events);
+        assert!(matches!(s.events[2].kind, EventKind::NoteOff { .. }));
+    }
+
+    #[test]
+    fn a_key_two_voices_share_is_expected_once() {
+        let voice: &[(u32, &[u8])] = &[(0, &[0x90, 60, 80]), (480, &[0x80, 60, 0])];
+        let s = parse(&smf_of(1, PPQ_480, &[voice, voice]), "x").unwrap();
+        assert_eq!(s.index.practice[2].expected, vec![(0.0, 60)]);
+        assert_eq!(s.index.practice[2].gates, vec![(0.0, 0, 1)]);
+    }
+
+    #[test]
+    fn equal_notes_at_one_moment_are_one_note() {
+        let mut evs: Vec<(u32, &[u8])> = vec![(0, &[0x90, 60, 100])];
+        evs.extend(std::iter::repeat_n((0, &[0x90, 60, 80][..]), 99_999));
+        evs.push((480, &[0x80, 60, 0]));
+        evs.extend(std::iter::repeat_n((0, &[0x80, 60, 0][..]), 99_998));
+        evs.push((480, &[0x80, 60, 0]));
+        let s = parse(&smf(PPQ_480, &evs), "x").unwrap();
+        assert_eq!((s.notes.len(), s.events.len(), s.tracks[0].notes), (1, 2, 1));
+        assert_eq!((s.notes[0].velocity, s.notes[0].dur), (100, 1.0));
+        assert_eq!(s.events[0].kind, EventKind::NoteOn { key: 60, velocity: 100 });
+    }
+
+    #[test]
+    fn of_several_songs_in_one_file_the_first_with_notes_is_played() {
+        let empty: &[(u32, &[u8])] = &[(0, &[0xFF, 0x51, 0x03, 0x0F, 0x42, 0x40])];
+        let one: &[(u32, &[u8])] = &[(0, &[0x90, 60, 80]), (480, &[0x80, 60, 0])];
+        let two: &[(u32, &[u8])] = &[(0, &[0x90, 72, 80]), (960, &[0x80, 72, 0])];
+        let s = parse(&smf_of(2, PPQ_480, &[empty, one, two]), "x").unwrap();
+        assert_eq!(s.notes.iter().map(|n| n.key).collect::<Vec<_>>(), vec![60]);
+        assert!((s.duration - 0.5).abs() < 1e-9, "with its own tempo, {}", s.duration);
+        assert_eq!(parse(&smf_of(1, PPQ_480, &[one, two]), "x").unwrap().notes.len(), 2);
+    }
+
+    #[test]
+    fn a_very_long_text_is_cut() {
+        let long = "many words ".repeat(100_000);
+        let mut name = vec![0xFF, 0x03];
+        vlq(long.len() as u32, &mut name);
+        name.extend_from_slice(long.as_bytes());
+        let s = parse(&smf(PPQ_480, &[(0, &name), (0, &[0x90, 60, 80]), (480, &[0x80, 60, 0])]), "x").unwrap();
+        assert_eq!(s.subtitle.unwrap().chars().count(), 200);
+        assert_eq!(s.tracks[0].name.chars().count(), 200);
+        // Cut in the middle of a letter, in UTF-8 and in Shift-JIS, it stays readable.
+        for lead in ["", "a", "ab"] {
+            let text = format!("{lead}{}", "ピアノ".repeat(200));
+            let start: String = text.chars().take(150).collect();
+            let sjis = encoding_rs::SHIFT_JIS.encode(&text).0.into_owned();
+            assert!(decode_text(text.as_bytes()).unwrap().starts_with(&start));
+            assert!(decode_text(&sjis).unwrap().starts_with(&start));
+        }
+    }
+
+    #[test]
+    fn a_file_without_an_end_is_too_big() {
+        assert!(read_all(std::io::repeat(0)).unwrap_err().to_string().contains("too big"));
+        assert_eq!(read_all(&b"abc"[..]).unwrap(), b"abc");
     }
 
     #[test]
