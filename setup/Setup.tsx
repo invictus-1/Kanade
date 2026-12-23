@@ -85,6 +85,7 @@ export default function Setup() {
   const [launch, setLaunch] = useState(true);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [left, setLeft] = useState<string | null>(null);
   const [burst, setBurst] = useState(0);
   const [chord, setChord] = useState<number[]>([]);
   // The shown fraction glides every frame: kept outside React state, so only the number, the bar
@@ -151,6 +152,7 @@ export default function Setup() {
       }),
       api.onFinished((f) => {
         if (!f.ok) { setError(f.error ?? "Something went wrong."); go("failed"); return; }
+        setLeft(f.left ?? null);
         setTimeout(() => go(uninstalling ? "removed" : "ready"), 450);
       }),
     ];
@@ -415,7 +417,7 @@ export default function Setup() {
     pane = (
       <div className="pane ready" key="removed">
         <h1 className="kd-inst-title"><Rise text="Until next time" delay={150} /></h1>
-        <p className="kd-inst-text">Kanade has been removed{keepData && info.hasUserData ? "; your settings and progress are kept" : ""}. Thank you for playing.</p>
+        <p className="kd-inst-text">Kanade has been removed{keepData && info.hasUserData ? "; your settings and progress are kept" : ""}. {left ?? "Thank you for playing."}</p>
         <div className="actions">
           <K.Button variant="primary" onClick={finish} autoFocus>Close</K.Button>
         </div>

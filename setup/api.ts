@@ -25,7 +25,7 @@ export interface SetupInfo {
 export interface Suggestion { path: string; name: string; songs: number }
 export interface InstallOptions { dir: string; desktop: boolean; startMenu: boolean; associate: boolean; theme: string; folders: string[] }
 export interface Progress { phase: "files" | "download" | "finishing"; done: number; total: number; file: string }
-export interface Finished { ok: boolean; error: string | null }
+export interface Finished { ok: boolean; error: string | null; /** What an uninstall had to leave behind. */ left?: string | null }
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 

@@ -73,32 +73,45 @@ pub fn register(dir: &Path, version: &str, size_kb: u32, associate: bool) -> io:
     }
 
     if associate {
-        // OpenWithProgids offers Kanade for MIDI files without taking the default away
-        // from whatever the user chose; Windows asks them which to use.
-        let (prog, _) = hkcu.create_subkey(format!(r"Software\Classes\{PROG_ID}"))?;
-        prog.set_value("", &"MIDI file")?;
-        prog.create_subkey("DefaultIcon")?.0.set_value("", &format!("{},0", exe.display()))?;
-        prog.create_subkey(r"shell\open\command")?.0.set_value("", &open)?;
-        for ext in EXTENSIONS {
-            let (k, _) = hkcu.create_subkey(format!(r"Software\Classes\{ext}\OpenWithProgids"))?;
-            k.set_value(PROG_ID, &"")?;
-        }
+        offer(&hkcu, &exe, &open)?;
+    } else {
+        withdraw(&hkcu);
     }
     notify_associations();
     Ok(())
 }
 
-/// Undoes `register`. Missing keys are fine: the user may have removed them already.
-pub fn unregister() {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    for key in [UNINSTALL_KEY, APP_PATHS_KEY, APPLICATION_KEY, &format!(r"Software\Classes\{PROG_ID}")] {
-        let _ = hkcu.delete_subkey_all(key);
-    }
+/// OpenWithProgids offers Kanade for MIDI files without taking the default away
+/// from whatever the user chose; Windows asks them which to use.
+fn offer(root: &RegKey, exe: &Path, open: &str) -> io::Result<()> {
+    let (prog, _) = root.create_subkey(format!(r"Software\Classes\{PROG_ID}"))?;
+    prog.set_value("", &"MIDI file")?;
+    prog.create_subkey("DefaultIcon")?.0.set_value("", &format!("{},0", exe.display()))?;
+    prog.create_subkey(r"shell\open\command")?.0.set_value("", &open)?;
     for ext in EXTENSIONS {
-        if let Ok(k) = hkcu.open_subkey_with_flags(format!(r"Software\Classes\{ext}\OpenWithProgids"), KEY_READ | KEY_WRITE) {
+        let (k, _) = root.create_subkey(format!(r"Software\Classes\{ext}\OpenWithProgids"))?;
+        k.set_value(PROG_ID, &"")?;
+    }
+    Ok(())
+}
+
+/// Undoes `offer`; what other programs put there stays.
+fn withdraw(root: &RegKey) {
+    let _ = root.delete_subkey_all(format!(r"Software\Classes\{PROG_ID}"));
+    for ext in EXTENSIONS {
+        if let Ok(k) = root.open_subkey_with_flags(format!(r"Software\Classes\{ext}\OpenWithProgids"), KEY_READ | KEY_WRITE) {
             let _ = k.delete_value(PROG_ID);
         }
     }
+}
+
+/// Undoes `register`. Missing keys are fine: the user may have removed them already.
+pub fn unregister() {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    for key in [UNINSTALL_KEY, APP_PATHS_KEY, APPLICATION_KEY] {
+        let _ = hkcu.delete_subkey_all(key);
+    }
+    withdraw(&hkcu);
     notify_associations();
 }
 
@@ -137,8 +150,8 @@ pub fn shortcut(lnk: &Path, dir: &Path) -> Result<(), String> {
 }
 
 /// For what can't be deleted because it is running (this very exe). It can be moved, though: into
-/// Windows' folder for temporary files, where Seikatsu or Windows' own cleaning takes it. From
-/// another drive it can't, and stays. Folders only go if they are empty.
+/// Windows' folder for temporary files, where the next setup, Seikatsu or Windows' own cleaning takes
+/// it. From another drive it can't, and stays (see `can_step_aside`). Folders only go if they are empty.
 pub fn step_aside(files: &[PathBuf], dirs: &[PathBuf]) {
     for (i, f) in files.iter().enumerate() {
         let _ = std::fs::rename(f, std::env::temp_dir().join(format!("kanade-uninstalled-{}{i}.tmp", std::process::id())));
@@ -148,9 +161,58 @@ pub fn step_aside(files: &[PathBuf], dirs: &[PathBuf]) {
     }
 }
 
+/// Whether `file` can be moved into `temp`: only on the same drive.
+pub fn can_step_aside(file: &Path, temp: &Path) -> bool {
+    let drive = |p: &Path| p.components().next().map(|c| c.as_os_str().to_ascii_uppercase());
+    drive(file) == drive(temp)
+}
+
+/// Takes away the uninstallers that stepped aside earlier. One that still runs can't be deleted.
+pub fn clear_aside(temp: &Path) {
+    for old in std::fs::read_dir(temp).into_iter().flatten().flatten() {
+        let name = old.file_name().to_string_lossy().into_owned();
+        let ours = name.strip_prefix("kanade-uninstalled-").and_then(|n| n.strip_suffix(".tmp")).is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if ours && old.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = std::fs::remove_file(old.path());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In a corner of the registry of its own, not in Windows' real list.
+    #[test]
+    fn midi_files_are_no_longer_offered_when_switched_off() {
+        let name = format!(r"Software\KanadeSetupTest-{}", std::process::id());
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let (root, _) = hkcu.create_subkey(&name).unwrap();
+        let list = || root.open_subkey(r"Software\Classes\.mid\OpenWithProgids").unwrap();
+        offer(&root, Path::new(r"C:\Kanade\kanade.exe"), "open").unwrap();
+        root.create_subkey(r"Software\Classes\.mid\OpenWithProgids").unwrap().0.set_value("Other.MIDI", &"").unwrap();
+        let offered = list().get_value::<String, _>(PROG_ID).is_ok();
+        withdraw(&root);
+        let gone = list().get_value::<String, _>(PROG_ID).is_err() && root.open_subkey(format!(r"Software\Classes\{PROG_ID}")).is_err();
+        let theirs = list().get_value::<String, _>("Other.MIDI").is_ok();
+        hkcu.delete_subkey_all(&name).unwrap();
+        assert!(offered && gone && theirs);
+    }
+
+    #[test]
+    fn only_uninstallers_that_stepped_aside_are_cleared() {
+        assert!(can_step_aside(Path::new(r"C:\Kanade\u.exe"), Path::new(r"c:\Temp")));
+        assert!(!can_step_aside(Path::new(r"E:\Kanade\u.exe"), Path::new(r"C:\Temp")));
+        let temp = std::env::temp_dir().join(format!("kanade-clear-{}", std::process::id()));
+        std::fs::create_dir_all(&temp).unwrap();
+        for f in ["kanade-uninstalled-120.tmp", "kanade-uninstalled-mine.tmp", "other.tmp"] {
+            std::fs::write(temp.join(f), "x").unwrap();
+        }
+        clear_aside(&temp);
+        let left = ["kanade-uninstalled-120.tmp", "kanade-uninstalled-mine.tmp", "other.tmp"].map(|f| temp.join(f).exists());
+        std::fs::remove_dir_all(&temp).unwrap();
+        assert_eq!(left, [false, true, true]);
+    }
 
     #[test]
     fn a_running_exe_steps_aside() {
