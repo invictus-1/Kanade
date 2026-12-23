@@ -587,7 +587,7 @@ static AGAIN: Mutex<Option<(u32, Vec<String>, String)>> = Mutex::new(None);
 #[cfg(windows)]
 /// Whether a start came before the close. The clock starts over every 49 days.
 fn came_before(start: u32, close: u32) -> bool {
-    (start.wrapping_sub(close) as i32) < 0
+    start.wrapping_sub(close) >= 600_000
 }
 
 #[cfg(windows)]
@@ -618,6 +618,8 @@ fn a_start_before_the_close_stays_closed() {
     assert!(!came_before(101, 100));
     assert!(came_before(u32::MAX, 3));
     assert!(!came_before(3, u32::MAX));
+    // Open since a month ago.
+    assert!(came_before(0, 30 * 24 * 3_600_000));
 }
 
 #[cfg(windows)]
