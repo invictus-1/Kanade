@@ -14,7 +14,7 @@ use crate::dsp::Limiter;
 use crate::midi::Song;
 use crate::sequencer::{Judgement, Practice, Sequencer};
 use crate::sfizz::{LoadReport, Synth};
-use anyhow::{anyhow, Context};
+use anyhow::anyhow;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -114,6 +114,8 @@ pub struct Engine {
     output: Arc<Mutex<Output>>,
     /// Wakes the device thread. Dropped with the engine, which ends that thread.
     wake: mpsc::Sender<()>,
+    /// Closed once the first output is open, or it is clear that there is none.
+    ready: Mutex<mpsc::Receiver<()>>,
 }
 
 /// What the engine plays on, or why it can't.
@@ -132,8 +134,15 @@ const IDLE_MS: u32 = if RESTS_CLOSED { 20_000 } else { 60_000 };
 const RESTS_CLOSED: bool = cfg!(target_os = "android");
 
 impl Engine {
-    /// Opens the default output device, or waits for one.
+    /// Opens the default output device, or waits for one. Doesn't wait here for it to open: with a
+    /// Bluetooth output that is asleep, that can take seconds.
     pub fn start() -> anyhow::Result<Engine> {
+        Engine::start_with(open_stream)
+    }
+
+    fn start_with<S: StreamTrait + 'static>(
+        open_stream: impl Fn(&Arc<Mutex<AudioState>>, &Arc<Shared>) -> anyhow::Result<(S, String, String)> + Send + 'static,
+    ) -> anyhow::Result<Engine> {
         let (cmd_tx, cmd_rx) = rtrb::RingBuffer::<Command>::new(1024);
         let (junk_tx, junk_rx) = rtrb::RingBuffer::<Garbage>::new(256);
         let shared = Arc::new(Shared::default());
@@ -142,9 +151,25 @@ impl Engine {
 
         let output = Arc::new(Mutex::new(Output::default()));
         let (thread_shared, thread_output) = (shared.clone(), output.clone());
+
+        // Frees synths and songs the audio thread has let go of. Sleeps until there are some.
+        let janitor = std::thread::Builder::new().name("kanade-janitor".into()).spawn(move || {
+            let mut junk_rx = junk_rx;
+            loop {
+                while let Ok(item) = junk_rx.pop() {
+                    drop(item);
+                }
+                if junk_rx.is_abandoned() {
+                    break;
+                }
+                std::thread::park_timeout(Duration::from_secs(60));
+            }
+        })?;
+        let janitor = janitor.thread().clone();
+
         std::thread::Builder::new().name("kanade-audio".into()).spawn(move || {
             // The state outlives any one stream, so it can move to the next device.
-            let state = Arc::new(Mutex::new(AudioState::new(cmd_rx, junk_tx, thread_shared.clone())));
+            let state = Arc::new(Mutex::new(AudioState::new(cmd_rx, junk_tx, janitor.clone(), thread_shared.clone())));
             // The second try only matters on Android, where it goes another way.
             let open = || match open_stream(&state, &thread_shared).or_else(|e| if RESTS_CLOSED { open_stream(&state, &thread_shared) } else { Err(e) }) {
                 Ok((stream, id, name)) => {
@@ -165,7 +190,7 @@ impl Engine {
             if current.is_none() {
                 thread_shared.asleep.store(true, Ordering::SeqCst);
             }
-            let _ = ready_tx.send(());
+            drop(ready_tx);
             // Keep the stream alive until the engine drops, moving it when the device changes.
             loop {
                 match woken.recv_timeout(DEVICE_CHECK) {
@@ -221,24 +246,16 @@ impl Engine {
                 }
             }
             drop(current);
+            drop(state);
+            janitor.unpark();
         })?;
 
-        // Frees synths and songs the audio thread has let go of.
-        std::thread::Builder::new().name("kanade-janitor".into()).spawn(move || {
-            let mut junk_rx = junk_rx;
-            loop {
-                while let Ok(item) = junk_rx.pop() {
-                    drop(item);
-                }
-                if junk_rx.is_abandoned() {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        })?;
+        Ok(Engine { commands: Mutex::new(cmd_tx), shared, output, wake, ready: Mutex::new(ready_rx) })
+    }
 
-        ready_rx.recv().context("audio thread exited")?;
-        Ok(Engine { commands: Mutex::new(cmd_tx), shared, output, wake })
+    /// Waits until the first output is open, or it is clear that there is none.
+    pub fn wait_for_output(&self) {
+        let _ = self.ready.lock().unwrap().recv();
     }
 
     /// The current output's rate; it can change when the output moves to another device.
@@ -270,6 +287,7 @@ impl Engine {
     /// `wanted` is asked once it has loaded: `false` (another piano was picked meanwhile)
     /// drops it, and `None` comes back.
     pub fn load_instrument(&self, sfz: &Path, wanted: impl FnOnce() -> bool) -> anyhow::Result<Option<LoadReport>> {
+        self.wait_for_output();
         let mut synth = Box::new(Synth::new(self.sample_rate().max(8_000) as f32, BLOCK));
         let report = synth.load(sfz)?;
         if !wanted() {
@@ -312,6 +330,8 @@ struct AudioState {
     /// Garbage the queue had no room for: kept and handed over later, because
     /// dropping a synth here would free its samples on the audio thread.
     pending: Option<Garbage>,
+    /// The thread that frees them, to be woken.
+    janitor: std::thread::Thread,
     shared: Arc<Shared>,
     volume_db: f32,
     sample_rate: f64,
@@ -320,7 +340,7 @@ struct AudioState {
 }
 
 impl AudioState {
-    fn new(commands: rtrb::Consumer<Command>, junk: rtrb::Producer<Garbage>, shared: Arc<Shared>) -> Self {
+    fn new(commands: rtrb::Consumer<Command>, junk: rtrb::Producer<Garbage>, janitor: std::thread::Thread, shared: Arc<Shared>) -> Self {
         // The real rate arrives with the first stream (`set_sample_rate`).
         AudioState {
             synth: None,
@@ -329,6 +349,7 @@ impl AudioState {
             commands,
             junk,
             pending: None,
+            janitor,
             shared,
             volume_db: 0.0,
             sample_rate: 48_000.0,
@@ -361,6 +382,7 @@ impl AudioState {
             Err(rtrb::PushError::Full(back)) if self.pending.is_none() => self.pending = Some(back),
             Err(rtrb::PushError::Full(back)) => drop(back),
         }
+        self.janitor.unpark();
     }
 
     fn handle_commands(&mut self) {
@@ -376,11 +398,11 @@ impl AudioState {
                     // Built just before the output moved to a device with another rate (rare).
                     s.set_sample_rate(self.sample_rate as f32);
                     s.set_volume_db(self.volume_db);
+                    let was_playing = self.seq.playing();
                     if let Some(old) = self.synth.as_mut() {
                         // Let the new piano pick up where the old one was.
                         self.seq.pause(Some(old));
                     }
-                    let was_playing = self.seq.playing();
                     if let Some(old) = self.synth.replace(s) {
                         self.discard(Garbage::Synth(old));
                     }
@@ -555,4 +577,68 @@ fn open_stream(state: &Arc<Mutex<AudioState>>, shared: &Arc<Shared>) -> anyhow::
         return Err(anyhow!("{e}"));
     }
     Ok((stream, id, name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song() -> Arc<Song> {
+        // One note of 0.5 s at 120 beats a minute.
+        let mut f = b"MThd\x00\x00\x00\x06\x00\x00\x00\x01\x01\xE0MTrk\x00\x00\x00\x0D".to_vec();
+        f.extend_from_slice(&[0, 0x90, 60, 80, 0x83, 0x60, 0x80, 60, 0, 0, 0xFF, 0x2F, 0]);
+        Arc::new(crate::midi::parse(&f, "x").unwrap())
+    }
+
+    #[test]
+    fn a_song_plays_on_when_the_piano_changes() {
+        let (mut commands, rx) = rtrb::RingBuffer::new(16);
+        let (junk, _freed) = rtrb::RingBuffer::new(16);
+        let mut state = AudioState::new(rx, junk, std::thread::current(), Arc::new(Shared::default()));
+        let piano = || Command::Synth(Box::new(Synth::new(48_000.0, BLOCK)));
+        for c in [piano(), Command::Song(Some(song())), Command::Play, piano()] {
+            assert!(commands.push(c).is_ok());
+        }
+        state.handle_commands();
+        assert!(state.seq.playing());
+        for c in [Command::Pause, piano()] {
+            assert!(commands.push(c).is_ok());
+        }
+        state.handle_commands();
+        assert!(!state.seq.playing(), "a paused song stays paused");
+    }
+
+    /// No test opens a real output: this one takes a while and then says that there is none.
+    fn without_output(takes: Duration) -> Engine {
+        Engine::start_with(move |_, _| -> anyhow::Result<(cpal::Stream, String, String)> {
+            std::thread::sleep(takes);
+            Err(anyhow!("no output in a test"))
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn starting_does_not_wait_for_a_slow_output() {
+        let started = Instant::now();
+        let engine = without_output(Duration::from_millis(500));
+        assert!(started.elapsed() < Duration::from_millis(250), "took {:?}", started.elapsed());
+        engine.wait_for_output();
+        assert!(started.elapsed() >= Duration::from_millis(450) && engine.device().is_err());
+        engine.wait_for_output(); // and once more, at once
+    }
+
+    #[test]
+    fn a_song_let_go_of_is_freed_soon() {
+        let engine = without_output(Duration::ZERO);
+        engine.wait_for_output();
+        let song = song();
+        let gone = Arc::downgrade(&song);
+        engine.send(Command::Song(Some(song))).unwrap();
+        engine.send(Command::Song(None)).unwrap();
+        let started = Instant::now();
+        while gone.upgrade().is_some() && started.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(gone.upgrade().is_none(), "the thread that frees it still sleeps");
+    }
 }

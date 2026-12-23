@@ -654,9 +654,13 @@ fn second_instance(app: &tauri::AppHandle, args: Vec<String>, cwd: String) {
     }
 }
 
+/// Async and on a worker thread: right after the start, the output may still be opening.
 #[tauri::command]
-fn audio_info(state: State<AppState>) -> AudioInfo {
-    match state.engine.as_ref().map(|e| (e.device(), e.sample_rate())) {
+async fn audio_info(state: State<'_, AppState>) -> Result<AudioInfo, String> {
+    if let Some(e) = state.engine.clone() {
+        tauri::async_runtime::spawn_blocking(move || e.wait_for_output()).await.map_err(|e| e.to_string())?;
+    }
+    Ok(match state.engine.as_ref().map(|e| (e.device(), e.sample_rate())) {
         Some((Ok(device), sample_rate)) => AudioInfo { available: true, device, sample_rate, error: None },
         Some((Err(error), _)) => {
             // Asked every three seconds: the log makes one entry of it.
@@ -664,7 +668,7 @@ fn audio_info(state: State<AppState>) -> AudioInfo {
             AudioInfo { available: false, device: String::new(), sample_rate: 0, error: Some(error) }
         }
         None => AudioInfo { available: false, device: String::new(), sample_rate: 0, error: state.engine_error.clone() },
-    }
+    })
 }
 
 /// A problem as the page shows it. The texts are the ones in `problem_list.rs`.
