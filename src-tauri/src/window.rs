@@ -6,8 +6,8 @@ use serde::{Deserialize, Serialize};
 use crate::problem_list::Problem;
 use crate::problems;
 use std::ffi::c_void;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewWindow, Window, WindowEvent};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
@@ -37,7 +37,8 @@ impl Default for Saved {
     }
 }
 
-/// The state as the window changes, written to disk when Kanade closes.
+/// The state as the window changes, written to disk when Kanade closes, each time its window is left, and when
+/// Windows shuts down.
 #[derive(Default)]
 pub struct WindowMemory(Mutex<Saved>);
 
@@ -51,13 +52,25 @@ fn load<R: Runtime>(app: &AppHandle<R>) -> Saved {
 
 fn write<R: Runtime>(app: &AppHandle<R>, s: &Saved) {
     if let Some(f) = file(app) {
-        if let Some(dir) = f.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        if let Err(e) = std::fs::write(f, serde_json::to_vec_pretty(s).unwrap_or_default()) {
+        if let Err(e) = keep(&f, s) {
             problems::note(Problem::SettingsSave, &e);
         }
     }
+}
+
+/// Only if it is another state than the file has. Beside it first: Windows may end Kanade in the middle.
+fn keep(path: &Path, s: &Saved) -> std::io::Result<()> {
+    let json = serde_json::to_vec_pretty(s)?;
+    if std::fs::read(path).is_ok_and(|was| was == json) {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let new = path.with_extension("json.new");
+    std::fs::write(&new, json).and_then(|()| std::fs::rename(&new, path)).inspect_err(|_| {
+        let _ = std::fs::remove_file(&new);
+    })
 }
 
 fn on_screen(r: &Rect, monitors: &[(i32, i32, u32, u32)]) -> bool {
@@ -108,6 +121,20 @@ extern "system" {
 }
 type SubclassProc = unsafe extern "system" fn(*mut c_void, u32, usize, isize, usize, usize) -> isize;
 
+/// Writes the window's place when Windows shuts down.
+static AT_SHUTDOWN: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+
+#[link(name = "user32")]
+extern "system" {
+    fn IsZoomed(hwnd: *mut c_void) -> i32;
+}
+
+/// Asks Windows itself: when a window is maximised, the window library first says that it moved and only then notes
+/// that it is maximised. Asked in between, it would give the whole screen as the window's own size.
+fn maximized<R: Runtime>(window: &Window<R>) -> bool {
+    window.hwnd().map_or_else(|_| window.is_maximized().unwrap_or(false), |h| unsafe { IsZoomed(h.0) != 0 })
+}
+
 /// Any change in Windows' settings puts its own light or dark back, mostly without an event. This
 /// repaints right after. Call on the main thread. Also keeps Alt from opening the window's hidden menu.
 fn keep_title_bar(hwnd: *mut c_void) {
@@ -118,6 +145,9 @@ fn keep_title_bar(hwnd: *mut c_void) {
         const SC_KEYMENU: usize = 0xF100;
         // Windows is signing out or shutting down, and ends Kanade without its usual way out.
         if msg == WM_ENDSESSION && w != 0 {
+            if let Some(save) = AT_SHUTDOWN.get() {
+                save();
+            }
             problems::finish();
         }
         // Alt or F10 alone would open a menu nobody sees: the page then waits for it, and the next key is lost.
@@ -151,6 +181,8 @@ pub fn restore<R: Runtime>(window: &WebviewWindow<R>) {
     let app = window.app_handle();
     let saved = load(app);
     *app.state::<WindowMemory>().0.lock().unwrap() = saved.clone();
+    let own = app.clone();
+    let _ = AT_SHUTDOWN.set(Box::new(move || save(&own)));
     if saved.remember {
         let area = |m: &tauri::Monitor| {
             let a = m.work_area();
@@ -229,14 +261,14 @@ pub fn track<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
                 window.state::<WindowMemory>().0.lock().unwrap().minimized = true;
                 return;
             }
-            if !window.is_maximized().unwrap_or(false) && !window.is_fullscreen().unwrap_or(false) {
+            if !maximized(window) && !window.is_fullscreen().unwrap_or(false) {
                 if let Ok(Some(m)) = window.current_monitor() {
                     window.state::<WindowMemory>().0.lock().unwrap().screen = m.name().cloned();
                 }
             }
             note(
                 window.app_handle(),
-                window.is_maximized().unwrap_or(false),
+                maximized(window),
                 window.is_fullscreen().unwrap_or(false),
                 window.outer_position().ok().zip(window.inner_size().ok()),
             );
@@ -248,7 +280,7 @@ pub fn track<R: Runtime>(window: &Window<R>, event: &WindowEvent) {
             }
             save(window.app_handle());
         }
-        WindowEvent::Destroyed => save(window.app_handle()),
+        WindowEvent::Destroyed | WindowEvent::Focused(false) => save(window.app_handle()),
         _ => {}
     }
 }
@@ -307,6 +339,31 @@ mod tests {
         assert!(s.remember && s.maximized && !s.minimized && s.screen.is_none() && s.rect.is_none());
         let s: Saved = serde_json::from_str(r#"{"minimized":true,"maximized":true}"#).unwrap();
         assert!(s.maximized && s.minimized);
+    }
+
+    #[test]
+    fn the_window_is_written_only_when_it_changed_and_leaves_nothing_behind() {
+        let dir = std::env::temp_dir().join(format!("kanade-window-{}", std::process::id()));
+        let path = dir.join("window.json");
+        let mut state = Saved { rect: Some(Rect { x: 10, y: 20, width: 1320, height: 860 }), ..Default::default() };
+        keep(&path, &state).unwrap();
+        let back = || serde_json::from_slice::<Saved>(&std::fs::read(&path).unwrap()).unwrap().rect;
+        assert_eq!(back(), state.rect);
+        // Write-protected: the same state isn't written again, another one fails and leaves no file of its own.
+        let protect = |on: bool| {
+            let mut m = std::fs::metadata(&path).unwrap().permissions();
+            m.set_readonly(on);
+            std::fs::set_permissions(&path, m).unwrap();
+        };
+        protect(true);
+        keep(&path, &state).unwrap();
+        state.rect = Some(Rect { x: 30, y: 20, width: 1320, height: 860 });
+        assert!(keep(&path, &state).is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        protect(false);
+        keep(&path, &state).unwrap();
+        assert_eq!(back(), state.rect);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
