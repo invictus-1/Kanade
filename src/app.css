@@ -24,7 +24,7 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .lvl-5 { --lvl: var(--royal-ink); }
 .lvl { color: var(--lvl); font: 600 12px/16px var(--font-sans); letter-spacing: 0.01em; white-space: nowrap; }
 .meter { display: inline-flex; gap: 2px; align-items: flex-end; }
-.meter i { width: 4px; border-radius: 1px; background: var(--line-strong); }
+.meter i { width: 4px; border-radius: 1px; background: color-mix(in srgb, var(--line-strong) 40%, var(--line)); }
 .meter i:nth-child(1) { height: 6px; } .meter i:nth-child(2) { height: 8px; } .meter i:nth-child(3) { height: 10px; } .meter i:nth-child(4) { height: 12px; } .meter i:nth-child(5) { height: 14px; }
 .meter i.is-on { background: var(--lvl); }
 
