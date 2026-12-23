@@ -224,9 +224,20 @@ fn setup_info(app: AppHandle, state: State<Setup>) -> SetupInfo {
     }
 }
 
+/// What an install into a folder takes: an update keeps the pianos that haven't changed.
+#[derive(Serialize)]
+struct Room {
+    free: Option<u64>,
+    /// Bytes on disk that are new.
+    need: u64,
+    download: u64,
+}
+
 #[tauri::command]
-fn free_space(dir: String) -> Option<u64> {
-    system::free_space(Path::new(&dir))
+async fn room(dir: String, state: State<'_, Setup>) -> Result<Room, ()> {
+    let dir = Path::new(&dir);
+    let (need, download) = state.payload.as_ref().map_or((0, 0), |p| still_needed(p, &kept_packs(dir, read_manifest(dir).as_ref(), p)));
+    Ok(Room { free: system::free_space(dir), need, download })
 }
 
 #[derive(Serialize)]
@@ -343,6 +354,17 @@ fn kept_pack(dir: &Path, old: &Manifest, remote: &payload::Remote) -> Option<Pac
     (size > 0 && size == remote.installed).then(|| PackRecord { sha256: remote.sha256.clone(), files })
 }
 
+/// For each piano to download: the one that is in `dir` already.
+fn kept_packs(dir: &Path, old: Option<&Manifest>, payload: &Payload) -> Vec<Option<PackRecord>> {
+    payload.remote.iter().map(|r| old.and_then(|o| kept_pack(dir, o, r))).collect()
+}
+
+/// The bytes an install writes and downloads without the pianos that stay.
+fn still_needed(payload: &Payload, kept: &[Option<PackRecord>]) -> (u64, u64) {
+    let stays = |f: fn(&payload::Remote) -> u64| payload.remote.iter().zip(kept).filter(|(_, k)| k.is_some()).map(|(r, _)| f(r)).sum::<u64>();
+    (payload.installed() - stays(|r| r.installed), payload.download() - stays(|r| r.size))
+}
+
 /// The bytes of these files together, if all are there.
 fn size_of(dir: &Path, files: &[String]) -> Option<u64> {
     files.iter().try_fold(0u64, |sum, f| Some(sum + fs::metadata(payload::inside(dir, f)?).ok().filter(|m| m.is_file())?.len()))
@@ -377,8 +399,8 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
         return Err("The install folder contains a link or an unsafe file name. Nothing was replaced.".into());
     }
     // An update keeps the pianos that haven't changed, so they need no room either.
-    let kept: Vec<Option<PackRecord>> = payload.remote.iter().map(|r| old.as_ref().and_then(|o| kept_pack(&dir, o, r))).collect();
-    let needed = payload.installed() - payload.remote.iter().zip(&kept).filter(|(_, k)| k.is_some()).map(|(r, _)| r.installed).sum::<u64>();
+    let kept = kept_packs(&dir, old.as_ref(), payload);
+    let (needed, _) = still_needed(payload, &kept);
     if let Some(free) = system::free_space(&dir) {
         if free < needed + (64 << 20) {
             return Err(format!("There isn't enough space: Kanade needs {:.1} GB and the drive has {:.1} GB free.", needed as f64 / 1e9, free as f64 / 1e9));
@@ -958,7 +980,7 @@ fn main() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(setup)
-        .invoke_handler(tauri::generate_handler![setup_info, free_space, suggest_library, install, uninstall, launch, is_busy])
+        .invoke_handler(tauri::generate_handler![setup_info, room, suggest_library, install, uninstall, launch, is_busy])
         .setup(move |app| {
             let window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::App(if auto { "index.html?auto=1".into() } else { "index.html".into() }))
                 .title(title)
@@ -1202,6 +1224,9 @@ mod tests {
         assert!(kept_pack(&dir, &old, &remote("one", 12)).is_none(), "noted as an older pack");
         old.packs[0].sha256 = "s".into();
         assert!(kept_pack(&dir, &old, &remote("one", 5)).is_some());
+        let setup = Payload { version: String::new(), exe_size: None, items: vec![], remote: vec![remote("one", 5), remote("two", 9)] };
+        assert_eq!(still_needed(&setup, &kept_packs(&dir, Some(&old), &setup)), (9, 9), "only the piano that isn't there");
+        assert_eq!(still_needed(&setup, &kept_packs(&dir, None, &setup)), (14, 14), "a first install");
         fs::write(dir.join("instruments/one/x.sfz"), [0; 4]).unwrap();
         assert!(kept_pack(&dir, &old, &remote("one", 5)).is_none(), "a file was cut short");
         fs::remove_file(dir.join("instruments/one/x.sfz")).unwrap();

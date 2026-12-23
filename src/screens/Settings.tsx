@@ -141,7 +141,7 @@ function LibrarySection({ settings, update, library, scanning, suggestions, onRe
   const unused = suggestions.filter((s) => !settings.folders.includes(s.path));
   return (
     <>
-      <Group title="MIDI folders" intro="Kanade reads every .mid, .midi and .kar file in these folders and their subfolders. Changes are picked up each time it starts.">
+      <Group title="MIDI folders" intro="Kanade reads every .mid, .midi and .kar file in these folders and their subfolders. New and changed files show up by themselves.">
         <div className="folder-list">
           {settings.folders.map((f) => {
             const r = rootInfo(f);

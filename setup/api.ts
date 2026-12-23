@@ -22,6 +22,7 @@ export interface SetupInfo {
   existing: { dir: string; version: string; desktop: boolean; startMenu: boolean; associate: boolean } | null;
   hasUserData: boolean;
 }
+export interface Room { free: number | null; need: number; download: number }
 export interface Suggestion { path: string; name: string; songs: number }
 export interface InstallOptions { dir: string; desktop: boolean; startMenu: boolean; associate: boolean; theme: string; folders: string[] }
 export interface Progress { phase: "files" | "download" | "finishing"; done: number; total: number; file: string }
@@ -32,7 +33,8 @@ export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in
 type Off = () => void;
 interface Api {
   info(): Promise<SetupInfo>;
-  freeSpace(dir: string): Promise<number | null>;
+  /** What an install into this folder takes. An update keeps the pianos that haven't changed. */
+  room(dir: string): Promise<Room>;
   suggest(): Promise<Suggestion[]>;
   install(o: InstallOptions): Promise<void>;
   uninstall(keepData: boolean): Promise<void>;
@@ -47,7 +49,7 @@ interface Api {
 
 const real: Api = {
   info: () => invoke("setup_info"),
-  freeSpace: (dir) => invoke("free_space", { dir }),
+  room: (dir) => invoke("room", { dir }),
   suggest: () => invoke("suggest_library"),
   install: (options) => invoke("install", { options }),
   uninstall: (keepData) => invoke("uninstall", { keepData }),
@@ -119,7 +121,7 @@ const preview: Api = {
     existing: params.has("update") || params.has("quick") ? { dir: "C:\\Users\\you\\AppData\\Local\\Programs\\Kanade", version: "0.1.0", desktop: false, startMenu: true, associate: true } : null,
     hasUserData: true,
   }),
-  freeSpace: async () => 212e9,
+  room: async () => ({ free: 212e9, need: params.has("update") ? 24e6 : FAKE_FILES.reduce((s, f) => s + f[1], 0), download: web && !params.has("update") ? 1.56e9 : 0 }),
   suggest: () =>
     new Promise((r) =>
       setTimeout(() => r(params.get("empty") ? [] : [

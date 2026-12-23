@@ -5,7 +5,7 @@ import { K } from "../src/ds";
 import { live, type Live } from "../src/live";
 import { THEMES } from "../src/store";
 import Art from "./Art";
-import { api, fmtBytes, type Progress, type SetupInfo, type Suggestion } from "./api";
+import { api, fmtBytes, type Progress, type Room, type SetupInfo, type Suggestion } from "./api";
 
 type Stage = "welcome" | "music" | "options" | "installing" | "ready" | "failed" | "confirm" | "removing" | "removed";
 
@@ -77,7 +77,7 @@ export default function Setup() {
   const [suggestions, setSuggestions] = useState<Suggestion[] | null>(null);
   const [folders, setFolders] = useState<string[]>([]);
   const [dir, setDir] = useState("");
-  const [free, setFree] = useState<number | null>(null);
+  const [room, setRoom] = useState<Room | null>(null);
   const [desktop, setDesktop] = useState(true);
   const [startMenu, setStartMenu] = useState(true);
   const [associate, setAssociate] = useState(true);
@@ -101,7 +101,7 @@ export default function Setup() {
   const stepNames = uninstalling ? ["Confirm", "Remove", "Done"] : updating ? ["Welcome", "Options", "Update", "Ready"] : ["Welcome", "Music", "Options", "Install", "Ready"];
   const stepAt = Math.max(0, flow.indexOf(stage === "failed" ? (uninstalling ? "removing" : "installing") : stage));
   const busy = stage === "installing" || stage === "removing";
-  const need = info?.bytes ?? 0;
+  const free = room?.free ?? null, need = room?.need ?? info?.bytes ?? 0, download = room?.download ?? info?.download ?? 0;
   const short = free != null && free < need + 64e6;
   /** As the Install button: room on the drive and something to install. */
   const canInstall = !short && !!info?.hasPayload;
@@ -133,7 +133,7 @@ export default function Setup() {
   }, [info, uninstalling, updating, suggestions]);
   useEffect(() => {
     if (!dir) return;
-    const t = setTimeout(() => api.freeSpace(dir).then(setFree), 200);
+    const t = setTimeout(() => api.room(dir).then(setRoom), 200);
     return () => clearTimeout(t);
   }, [dir]);
 
@@ -351,8 +351,8 @@ export default function Setup() {
           <K.Button size="sm" onClick={async () => { const p = await api.pickFolder(dir); if (p) setDir(/kanade$/i.test(p) ? p : p.replace(/[\\/]$/, "") + "\\Kanade"); }}>Change</K.Button>
         </div>
         <p className={"kd-inst-note" + (short ? " is-short" : "")}>
-          <span className="kd-mono">{fmtBytes(need)}</span> needed, with both grand pianos{free != null && <> · <span className="kd-mono">{fmtBytes(free)}</span> free</>}
-          {info.download > 0 && <><br />The pianos (<span className="kd-mono">{fmtBytes(info.download)}</span>) download from GitHub during the install.</>}
+          <span className="kd-mono">{fmtBytes(need)}</span> needed{info.download > 0 && download === 0 ? "" : ", with both grand pianos"}{free != null && <> · <span className="kd-mono">{fmtBytes(free)}</span> free</>}
+          {download > 0 && <><br />The pianos (<span className="kd-mono">{fmtBytes(download)}</span>) download from GitHub during the install.</>}
           {short && " — not enough room on this drive."}
         </p>
         <div className="toggles">

@@ -662,7 +662,8 @@ const KeyboardStage = memo(function KeyboardStage({ active, counter, notes, ends
   const [hints, setHints] = useState<HandKeys>({});
   useEffect(() => {
     if (!active) return;
-    let raf = 0, keySig = "", hintSig = "";
+    // (Nothing is drawn yet for these notes: keys of the song before may still be lit.)
+    let raf = 0, keySig: string | null = null, hintSig: string | null = null;
     const sig = (r: Record<number, string>) => Object.keys(r).map((k) => k + r[+k]).join(",");
     const tick = () => {
       raf = requestAnimationFrame(tick);
