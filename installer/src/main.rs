@@ -812,6 +812,65 @@ fn setup_test_auto() -> bool {
     test_switch("TEST").is_some_and(|v| v == "1") && test_switch("AUTO").is_some()
 }
 
+/// Whether someone chose "Run as administrator". Not where Windows gives every program those rights.
+fn raised() -> bool {
+    use std::ffi::c_void;
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn GetTokenInformation(token: *mut c_void, what: i32, into: *mut c_void, room: u32, size: *mut u32) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(h: *mut c_void) -> i32;
+    }
+    const TOKEN_QUERY: u32 = 8;
+    const TOKEN_ELEVATION_TYPE: i32 = 18;
+    const FULL: i32 = 2;
+    let (mut token, mut kind, mut size) = (std::ptr::null_mut(), 0i32, 0);
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return true;
+        }
+        let asked = GetTokenInformation(token, TOKEN_ELEVATION_TYPE, (&raw mut kind).cast(), 4, &mut size);
+        CloseHandle(token);
+        asked == 0 || kind == FULL
+    }
+}
+
+/// Whether to stop, and whether to say why: Kanade's folder and shortcuts are this user's, and any program of theirs
+/// can change them. An update that asks nothing (Seikatsu's) only ends with 1.
+fn refusal(raised: bool, args: &[String]) -> Option<bool> {
+    let has = |a: &str| args.iter().any(|b| b.eq_ignore_ascii_case(a));
+    raised.then(|| !has("--update") || has("--stay"))
+}
+
+/// A new folder in `temp` for the browser of the setup's own window. Takes away what earlier setups left there.
+fn browser_folder(temp: &Path) -> PathBuf {
+    const NAME: &str = "kanade-setup-webview";
+    for old in fs::read_dir(temp).into_iter().flatten().flatten() {
+        let name = old.file_name().to_string_lossy().into_owned();
+        // One that isn't an hour old can belong to a setup that is open right now.
+        let done = || old.metadata().and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|age| age > Duration::from_secs(3600)));
+        if name == NAME || (name.strip_prefix(NAME).and_then(|n| n.strip_prefix('-')).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit() || b == b'-')) && done()) {
+            let _ = forget_folder(&old.path());
+        }
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    temp.join(format!("{NAME}-{}-{stamp}", std::process::id()))
+}
+
+/// Deletes a folder of the setup's own with everything in it. One that is a link loses only the link.
+fn forget_folder(dir: &Path) -> std::io::Result<()> {
+    match fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(m) if m.is_symlink() => fs::remove_dir(dir),
+        Ok(_) => fs::remove_dir_all(dir),
+    }
+}
+
 fn main() {
     // Setup is usually run from Downloads, where a stray or planted DLL with a system DLL's
     // name would otherwise be loaded ahead of the real one. From here on, DLLs come from
@@ -820,7 +879,14 @@ fn main() {
         use windows_sys::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
         SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
-    let uninstalling = std::env::args().any(|a| a.eq_ignore_ascii_case("--uninstall"));
+    let args: Vec<String> = std::env::args().collect();
+    let uninstalling = args.iter().any(|a| a.eq_ignore_ascii_case("--uninstall"));
+    if let Some(say) = refusal(raised(), &args) {
+        if say {
+            webview2::normal_start("Kanade Setup");
+        }
+        std::process::exit(1);
+    }
     if !webview2::ensure("Kanade Setup", false) {
         std::process::exit(1);
     }
@@ -877,6 +943,71 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_run_as_administrator_is_refused_and_a_quiet_update_says_nothing() {
+        let args = |a: &[&str]| a.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        assert_eq!(refusal(false, &args(&["setup.exe"])), None);
+        assert_eq!(refusal(true, &args(&["setup.exe"])), Some(true));
+        assert_eq!(refusal(true, &args(&["Uninstall Kanade.exe", "--uninstall"])), Some(true));
+        assert_eq!(refusal(true, &args(&["setup.exe", "--update", "--stay"])), Some(true));
+        assert_eq!(refusal(true, &args(&["setup.exe", "--update"])), Some(false));
+        // It comes before anything else the setup does.
+        let source = include_str!("main.rs");
+        let main = &source[source.find("\nfn main() {").unwrap()..];
+        assert!(main.find("refusal(raised()").unwrap() < main.find("webview2::ensure").unwrap());
+    }
+
+    #[test]
+    fn the_setups_browser_folder_leaves_nothing_behind() {
+        let temp = std::env::temp_dir().join(format!("kanade-browser-{}", std::process::id()));
+        let other = temp.join("theirs");
+        fs::create_dir_all(&other).unwrap();
+        fs::write(other.join("keep.txt"), "x").unwrap();
+        let old = temp.join("kanade-setup-webview");
+        fs::create_dir_all(old.join("Default")).unwrap();
+        fs::write(old.join("Default/x"), "x").unwrap();
+        let open_now = temp.join("kanade-setup-webview-12-34");
+        fs::create_dir_all(&open_now).unwrap();
+        fs::create_dir_all(temp.join("kanade-setup-webview-mine")).unwrap();
+        let new = browser_folder(&temp);
+        assert!(!old.exists() && !new.exists() && new != open_now);
+        assert!(open_now.exists() && temp.join("kanade-setup-webview-mine").exists());
+        assert!(std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(&old).arg(&other).output().unwrap().status.success());
+        browser_folder(&temp);
+        assert!(fs::symlink_metadata(&old).is_err() && other.join("keep.txt").exists(), "only the link goes");
+        fs::remove_dir_all(&temp).unwrap();
+    }
+
+    /// While a file can't be deleted, Kanade stays in Windows' list with its record, and the next try works.
+    #[test]
+    fn an_uninstall_that_fails_can_be_repeated() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = std::env::temp_dir().join(format!("kanade-again-{}", std::process::id()));
+        fs::create_dir_all(dir.join("instruments/one")).unwrap();
+        let files = ["kanade.exe", "instruments/one/a.flac", "gone.dll"].map(String::from).to_vec();
+        for f in &files[..2] {
+            fs::write(dir.join(f), "x").unwrap();
+        }
+        let manifest = Manifest { files, ..Default::default() };
+        write_manifest(&dir, &manifest).unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(dir.join("instruments/one/a.flac")).unwrap();
+        let mut off_the_list = false;
+        let error = remove_install(&dir, &manifest, false, || off_the_list = true, |_, _, _| {}).unwrap_err();
+        assert!(error.contains("a.flac") && !off_the_list && dir.join(MANIFEST).is_file(), "{error}");
+        drop(held);
+        remove_install(&dir, &manifest, false, || off_the_list = true, |_, _, _| {}).unwrap();
+        assert!(off_the_list && !dir.join(MANIFEST).exists() && !dir.join("instruments").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn windows_list_shows_the_whole_size() {
+        let piano = payload::Remote { name: "one".into(), title: String::new(), url: String::new(), size: 1, installed: 1 << 30, sha256: "s".into() };
+        let app = Item { path: APP_EXE.into(), size: 1 << 20, origin: Origin::Packed(0) };
+        let payload = Payload { version: String::new(), exe_size: None, items: vec![app], remote: vec![piano] };
+        assert_eq!(listed_size(&payload, 1024), (1 << 20) + 1024 + 1);
+    }
 
     /// A link in place of Kanade's data folder, or of the list's own, leads somewhere else.
     #[test]

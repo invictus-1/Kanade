@@ -291,6 +291,48 @@ pub fn save<R: Runtime>(app: &AppHandle<R>) {
     write(app, &s);
 }
 
+/// Whether someone chose "Run as administrator". Not where Windows gives every program those rights.
+fn raised() -> bool {
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn OpenProcessToken(process: *mut c_void, access: u32, token: *mut *mut c_void) -> i32;
+        fn GetTokenInformation(token: *mut c_void, what: i32, into: *mut c_void, room: u32, size: *mut u32) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn CloseHandle(h: *mut c_void) -> i32;
+    }
+    const TOKEN_QUERY: u32 = 8;
+    const TOKEN_ELEVATION_TYPE: i32 = 18;
+    const FULL: i32 = 2;
+    let (mut token, mut kind, mut size) = (std::ptr::null_mut(), 0i32, 0);
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return true;
+        }
+        let asked = GetTokenInformation(token, TOKEN_ELEVATION_TYPE, (&raw mut kind).cast(), 4, &mut size);
+        CloseHandle(token);
+        asked == 0 || kind == FULL
+    }
+}
+
+/// Kanade's files belong to this user, and any program of theirs can change them: nothing here may run with an
+/// administrator's rights. Says so and gives back whether to stop.
+pub fn refuses() -> bool {
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(owner: *mut c_void, text: *const u16, title: *const u16, kind: u32) -> i32;
+    }
+    if !raised() {
+        return false;
+    }
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let text = wide("Close this window and open Kanade normally, without Run as administrator. This also applies to setup and removal.");
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide("Kanade").as_ptr(), 0x40) };
+    true
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowPrefs {

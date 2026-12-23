@@ -612,7 +612,8 @@ extern "system" {
 static AGAIN: Mutex<Option<(u32, Vec<String>, String)>> = Mutex::new(None);
 
 #[cfg(windows)]
-/// Whether a start came before the close. The clock starts over every 49 days.
+/// Whether a start came before the close, and not with it or up to ten minutes after: the clock starts over every
+/// 49 days, and a start from weeks ago would look like a later one.
 fn came_before(start: u32, close: u32) -> bool {
     start.wrapping_sub(close) >= 600_000
 }
@@ -778,6 +779,10 @@ fn own_page(url: &tauri::Url) -> bool {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(windows)]
+    if window::refuses() {
+        std::process::exit(1);
+    }
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry>::new("own-page").on_navigation(|_, url| own_page(url)).build());

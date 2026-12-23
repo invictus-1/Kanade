@@ -54,6 +54,12 @@ fn fetch_and_run(quiet: bool) -> bool {
     installed()
 }
 
+/// What someone reads who chose "Run as administrator".
+pub fn normal_start(title: &str) {
+    let text = wide("Close this window and open Kanade's setup normally, without Run as administrator. This also applies to Kanade and to removing it.");
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide(title).as_ptr(), 0x40) };
+}
+
 /// Makes sure WebView2 is there. `false` means the setup can't show its window.
 /// With `quiet`, nothing is asked and nothing is shown.
 pub fn ensure(title: &str, quiet: bool) -> bool {
