@@ -904,7 +904,7 @@ function RollHead({ at, duration }: { at: Live<number>; duration: number }) {
 }
 
 /** A button that asks once more, in its own place, before it does anything. */
-function Confirm({ label, ask, onYes }: { label: string; ask: string; onYes: () => void }) {
+export function Confirm({ label, ask, onYes }: { label: string; ask: string; onYes: () => void }) {
   const [asking, setAsking] = useState(false);
   useEffect(() => {
     if (!asking) return;

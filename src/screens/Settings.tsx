@@ -7,6 +7,7 @@ import { bridge, isPhone, phoneUpdates } from "../phone";
 import type { PianoState } from "../App";
 import { layout } from "../keys";
 import { KeyNames } from "../KeyNames";
+import { Confirm } from "./Library";
 import { ACCIDENTALS, NAME_STYLES, type Accidentals, type NameStyle } from "../noteNames";
 
 const PREVIEW_MAP = layout(48, 72);
@@ -119,8 +120,8 @@ function PhoneSongs({ library, onRescan }: { library: Library | null; onRescan: 
       ) : null}
       {bad.length ? (
         <span className="kd-muted set-note">
-          {bad.length === 1 ? "One file is damaged" : `${bad.length} files are damaged`}: {bad.slice(0, 5).map((p) => p.split("/").pop()).join(", ")}{bad.length > 5 ? "…" : ""}{" "}
-          <K.Button variant="ghost" size="sm" onClick={() => { bad.forEach((p) => bridge!.remove(p)); onRescan(); }}>{bad.length === 1 ? "Remove it" : "Remove them"}</K.Button>
+          {bad.length === 1 ? "One file couldn't be used" : `${bad.length} files couldn't be used`}: {bad.slice(0, 5).map((p) => p.split("/").pop()).join(", ")}{bad.length > 5 ? "…" : ""}{" "}
+          <Confirm label={bad.length === 1 ? "Remove it" : "Remove them"} ask={bad.length === 1 ? "Remove Kanade's copy?" : `Remove Kanade's ${bad.length} copies?`} onYes={() => { bad.forEach((p) => bridge!.remove(p)); onRescan(); }} />
         </span>
       ) : null}
       <span className="kd-muted set-note">To remove a song, tap it in the library. Removing Kanade from the phone also removes its copies and your progress.</span>
@@ -471,7 +472,7 @@ function UpdatesSection({ settings, update, updateInfo, onUpdateInfo }: Pick<Pro
   const pct = got && got.total ? got.done / got.total : 0;
   return (
     <>
-      <Group title="Updates" intro={isPhone ? "New versions of Kanade are published on GitHub. Updating keeps your songs, settings and progress. Android asks before it installs anything." : "New versions of Kanade are published on GitHub. Updating downloads the small installer, which keeps your pianos, songs, settings and progress, and opens Kanade again when it's done."}>
+      <Group title="Updates" intro={isPhone ? "New versions of Kanade are published on GitHub. Updating keeps your songs, settings and progress. Android asks before it installs anything." : "New versions of Kanade are published on GitHub. Updating downloads the small installer, which keeps your pianos, songs, settings and progress. When it's done, choose Open Kanade."}>
         <div className="upd-status">
           <div className="upd-current">
             <div className="upd-version">Kanade {u?.current ?? __APP_VERSION__}</div>
@@ -488,7 +489,7 @@ function UpdatesSection({ settings, update, updateInfo, onUpdateInfo }: Pick<Pro
             <div className="upd-progress">
               <div className="upd-bar" role="progressbar" aria-valuenow={Math.round(pct * 100)} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${(phase === "starting" ? 1 : pct) * 100}%` }} /></div>
               <div className="kd-muted">
-                {phase === "starting" ? (isPhone ? "Android takes it from here. Kanade closes while it's installed." : "Starting the installer. Kanade will close and open again in a moment.") : got ? `Downloading ${MB(got.done)} of ${MB(got.total)} MB…` : "Connecting to GitHub…"}
+                {phase === "starting" ? (isPhone ? "Android takes it from here. Kanade closes while it's installed." : "Kanade closes now. When the update is done, choose Open Kanade.") : got ? `Downloading ${MB(got.done)} of ${MB(got.total)} MB…` : "Connecting to GitHub…"}
               </div>
             </div>
           ) : (
