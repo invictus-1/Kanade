@@ -523,7 +523,7 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
           <div className="song-sub kd-muted">
             {song.subtitle ? <span className="song-subtitle">{song.subtitle}</span> : null}
             <span className={`lvl lvl-${d.level}`}>{LEVELS[d.level]}</span>
-            <span>{Math.round(song.bpm * speed)} BPM · {song.notes.length.toLocaleString("en-US")} notes · {fmtTime(song.duration)}</span>
+            <span>{Math.round(song.bpm * speed)} BPM · {song.noteCount.toLocaleString("en-US")} notes · {fmtTime(song.duration)}</span>
           </div>
         </div>
         <div className="topbar-actions">

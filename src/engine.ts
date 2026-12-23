@@ -14,7 +14,7 @@ export interface Difficulty {
   speed: number; stretch: number; leaps: number; chords: number; independence: number; reading: number; stamina: number;
   handSpeed: number; span: number; leapsPerMinute: number; hardestAt: number;
 }
-export interface Song { path: string; title: string; subtitle: string | null; difficulty: Difficulty; duration: number; bpm: number; notes: SongNote[]; tracks: Track[]; lowest: number; highest: number }
+export interface Song { path: string; title: string; subtitle: string | null; difficulty: Difficulty; duration: number; bpm: number; /** How many the song has; `notes` holds fewer of a huge one. */ noteCount: number; notes: SongNote[]; tracks: Track[]; lowest: number; highest: number }
 export interface SongFile { name: string; path: string }
 export interface SongInfo {
   path: string; root: string; folder: string; title: string; subtitle: string | null; duration: number; notes: number; bpm: number;
@@ -136,7 +136,7 @@ function makePreviewEngine(): typeof real {
     const info = lib.songs.find((s) => s.path === path);
     return {
       path, title: info?.title ?? "Prelude in C major, BWV 846", subtitle: info?.subtitle ?? null,
-      difficulty: info?.difficulty ?? previewDifficulty(2, 3), duration, bpm: 72, notes, tracks: [], lowest: 47, highest: 81,
+      difficulty: info?.difficulty ?? previewDifficulty(2, 3), duration, bpm: 72, noteCount: notes.length, notes, tracks: [], lowest: 47, highest: 81,
     };
   };
   const ok = async () => {};

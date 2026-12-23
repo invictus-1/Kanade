@@ -232,13 +232,40 @@ struct SongDto {
     difficulty: library::DifficultyInfo,
     duration: f64,
     bpm: f64,
+    /// How many notes the song has. `notes` can hold fewer.
+    note_count: usize,
     notes: Vec<NoteDto>,
     tracks: Vec<TrackDto>,
     lowest: u8,
     highest: u8,
 }
 
-fn song_dto(path: &Path, song: &Song) -> SongDto {
+/// The page gets every note of a song with up to this many, and of a bigger one at most as many as it can draw. The
+/// sound always has all of them.
+const MOST_NOTES: usize = 100_000;
+/// The same for the small overview picture in the library.
+const MOST_PEEKED: usize = 20_000;
+
+/// Which notes the page gets: every how manieth.
+fn thinned(notes: usize, most: usize) -> usize {
+    if notes <= MOST_NOTES { 1 } else { notes.div_ceil(most) }
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_huge_song_is_thinned() {
+    let sent = |notes: usize, most| (0..notes).step_by(thinned(notes, most)).count();
+    assert_eq!((sent(100_000, MOST_PEEKED), sent(100_000, MOST_NOTES), sent(0, MOST_NOTES)), (100_000, 100_000, 0));
+    for notes in [100_001, 500_000, 4_000_000] {
+        assert!((10_000..=MOST_PEEKED).contains(&sent(notes, MOST_PEEKED)) && (50_000..=MOST_NOTES).contains(&sent(notes, MOST_NOTES)));
+    }
+    let note = |i: usize| midi::Note { key: 60, start: i as f64, dur: 0.5, velocity: 80, track: 0, channel: 0, hand: Hand::Left };
+    let song = Song { title: "t".into(), subtitle: None, duration: 1.0, end: 1.0, events: vec![], notes: (0..150_000).map(note).collect(), tracks: vec![], bpm: 120.0, index: Default::default() };
+    let dto = song_dto(Path::new("x"), &song, MOST_PEEKED);
+    assert!(dto.notes.len() <= MOST_PEEKED && dto.note_count == 150_000);
+}
+
+fn song_dto(path: &Path, song: &Song, most: usize) -> SongDto {
     let hand = |h: Hand| if h == Hand::Left { 0 } else { 1 };
     SongDto {
         path: path.display().to_string(),
@@ -247,7 +274,8 @@ fn song_dto(path: &Path, song: &Song) -> SongDto {
         difficulty: song.difficulty().into(),
         duration: song.duration,
         bpm: song.bpm,
-        notes: song.notes.iter().map(|n| NoteDto { k: n.key, s: n.start, d: n.dur, v: n.velocity, h: hand(n.hand), t: n.track }).collect(),
+        note_count: song.notes.len(),
+        notes: song.notes.iter().step_by(thinned(song.notes.len(), most)).map(|n| NoteDto { k: n.key, s: n.start, d: n.dur, v: n.velocity, h: hand(n.hand), t: n.track }).collect(),
         tracks: song
             .tracks
             .iter()
@@ -289,7 +317,7 @@ async fn open_song(state: State<'_, AppState>, path: String) -> Result<SongDto, 
         note(Problem::SongEmpty, Detail::None);
         return Err("That MIDI file has no notes to play.".into());
     }
-    let dto = song_dto(&p, &song);
+    let dto = song_dto(&p, &song, MOST_NOTES);
     state.send(Command::Song(Some(Arc::new(song))))?;
     Ok(dto)
 }
@@ -298,7 +326,7 @@ async fn open_song(state: State<'_, AppState>, path: String) -> Result<SongDto, 
 #[tauri::command]
 async fn peek_song(path: String) -> Result<SongDto, String> {
     let p = PathBuf::from(&path);
-    tauri::async_runtime::spawn_blocking(move || midi::load(&p).map(|s| song_dto(&p, &s)))
+    tauri::async_runtime::spawn_blocking(move || midi::load(&p).map(|s| song_dto(&p, &s, MOST_PEEKED)))
         .await
         .map_err(|e| e.to_string())?
         .map_err(unreadable)
