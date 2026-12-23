@@ -10,6 +10,7 @@ import { SettingsScreen, type Section } from "./screens/Settings";
 import { Player } from "./screens/Player";
 import { bridge, isPhone, onPhone } from "./phone";
 import { CHECK_EVERY, NOTICE_EVERY, waitingUpdate } from "./updates";
+import { NO_RUN, type Run } from "./run";
 
 export type Screen = "home" | "library" | "settings" | "player";
 /** Deeper screens slide in from the right; going back reverses it. */
@@ -286,6 +287,8 @@ export default function App() {
   const [speed, setSpeed] = useState(1);
   const [loop, setLoop] = useState<[number, number] | null>(null);
   const songPath = useRef<string | null>(null);
+  /** The run through the song that counts for its progress. A look into Settings doesn't end it. */
+  const run = useRef<Run>(NO_RUN);
 
   const openPath = useCallback(async (path: string, at?: number, loopAt?: [number, number]) => {
     try {
@@ -295,6 +298,7 @@ export default function App() {
       // The same song again keeps its practice tempo; another starts as written.
       if (songPath.current !== path) setSpeed(1);
       songPath.current = path;
+      run.current = NO_RUN;
       setSong(s);
       setStartAt(pos);
       setLoop(loopAt ?? null);
@@ -313,6 +317,7 @@ export default function App() {
     try {
       if (loadedSong() !== song.path) await engine.openSong(song.path);
       await engine.seek(startAt);
+      run.current = NO_RUN; // the library uses the same score
       go("player");
     } catch (e) {
       toast({ tone: "miss", title: "Couldn't open that file", message: String(e) }, 8000);
@@ -460,7 +465,7 @@ export default function App() {
       case "player":
         return song ? (
           <Player
-            active={active} song={song} startAt={startAt} speed={speed} onSpeed={setSpeed} loop={loop} onLoop={setLoop} onLeave={setStartAt}
+            active={active} song={song} startAt={startAt} speed={speed} onSpeed={setSpeed} loop={loop} onLoop={setLoop} run={run} onLeave={setStartAt}
             settings={settings} update={update} piano={piano} audio={audio}
             midiDevice={midi?.connected ?? null} progress={progress[song.path] ?? NEW_PROGRESS} onProgress={(f) => updateProgress(song.path, f)}
             favourite={favourites.includes(song.path)} onToggleFavourite={() => toggleFavourite(song.path)}

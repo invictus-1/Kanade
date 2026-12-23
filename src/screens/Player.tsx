@@ -8,7 +8,8 @@ import { KeyNames } from "../KeyNames";
 import { live, useLive, type Live } from "../live";
 import type { NameOptions } from "../noteNames";
 import { NoteNameOptions } from "../NoteNameOptions";
-import { isPhone } from "../phone";
+import { bridge, isPhone } from "../phone";
+import { choose, jump, NO_RUN, pressPlay, withRun, type Run } from "../run";
 import { LEVELS, type Hands, type Intensity, type KeyEffect, type Settings, type SongProgress } from "../store";
 import type { PianoState, Toast } from "../App";
 
@@ -54,6 +55,8 @@ interface Props {
   onSpeed: (v: number) => void;
   loop: [number, number] | null;
   onLoop: (l: [number, number] | null) => void;
+  /** The run through the song, kept by the app as well. */
+  run: React.MutableRefObject<Run>;
   /** Where the song was when the player was left. */
   onLeave: (pos: number) => void;
   settings: Settings;
@@ -75,7 +78,7 @@ const accuracyOf = (s: Score) => {
   return total ? (s.perfect + s.good) / total : null;
 };
 
-export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, onLeave, settings, update, piano, audio, midiDevice, favourite, onProgress, onToggleFavourite, onBack, onSettings, toast }: Props) {
+export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, run, onLeave, settings, update, piano, audio, midiDevice, favourite, onProgress, onToggleFavourite, onBack, onSettings, toast }: Props) {
   const leadIn = settings.leadIn;
   const hands = settings.hands;
   const practising = hands !== "none";
@@ -107,14 +110,16 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
     actedAt.current = performance.now();
     holdUntil.current = actedAt.current + ms;
   };
-  const scrubbing = useRef<{ wasPlaying: boolean; timer: number } | null>(null);
+  const scrubbing = useRef<{ wasPlaying: boolean; from: number; timer: number } | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
-  const seen = useRef({ count: 0, finished: false, lastPoll: performance.now(), unsaved: 0 });
+  /** `finished` is null until the engine has answered once: a song that had ended before doesn't end again. */
+  const seen = useRef({ count: 0, finished: null as boolean | null, lastPoll: performance.now(), unsaved: 0 });
+  const first = song.notes[0]?.s ?? 0;
 
   // A new song (or the same one reopened) starts from its own position.
   useEffect(() => {
     clock.current = { ...clock.current, pos: startAt, at: performance.now(), playing: false };
-    seen.current.finished = false;
+    seen.current.finished = null;
   }, [song, startAt]);
   useEffect(() => setLoopA(null), [song]);
 
@@ -126,7 +131,11 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
     engine.setPractice({ left: hands === "left" || hands === "both", right: hands === "right" || hands === "both", wait: settings.wait }).catch(() => {});
     lv.score.set(emptyScore());
     seen.current.count = 0;
-  }, [active, hands, settings.wait, song, lv]);
+    run.current = choose(run.current, practising ? `${hands} ${settings.wait}` : "none", getNow(), first);
+  }, [active, hands, practising, settings.wait, song, first, lv, run, getNow]);
+  useEffect(() => {
+    if (loop) run.current = { ...run.current, whole: false };
+  }, [loop, run]);
   useEffect(() => {
     if (active) engine.setLoop(loop?.[0] ?? null, loop?.[1] ?? null).catch(() => {});
   }, [active, loop, song]);
@@ -134,13 +143,20 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
     const c = clock.current;
     if (c.speed !== speed) clock.current = { pos: getNow(), at: performance.now(), playing: c.playing, speed };
     if (active) engine.setSpeed(speed).catch(() => {});
-  }, [active, speed, song, getNow]);
+    if (playingRef.current) run.current = { ...run.current, tempo: Math.min(run.current.tempo, speed) };
+  }, [active, speed, song, run, getNow]);
   const onLeaveRef = useRef(onLeave);
   onLeaveRef.current = onLeave;
   useEffect(() => {
     if (!active) return;
     return () => {
       engine.setLoop(null, null).catch(() => {});
+      // The mouse wheel's timer would start the song again with nothing on screen to stop it.
+      if (scrubbing.current) {
+        clearTimeout(scrubbing.current.timer);
+        scrubbing.current = null;
+        engine.seek(getNow()).catch(() => {});
+      }
       onLeaveRef.current(getNow());
     };
   }, [active, getNow]);
@@ -165,20 +181,16 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
   }, [song]);
 
   const finish = useCallback((s: Score) => {
-    const acc = accuracyOf(s);
-    const sp = speedRef.current;
-    onProgressRef.current((p) => ({
-      ...p,
-      completions: p.completions + 1,
-      bestAccuracy: practising && acc != null ? Math.max(p.bestAccuracy ?? 0, acc) : p.bestAccuracy,
-      bestSpeed: practising && acc != null && acc >= 0.9 ? Math.max(p.bestSpeed ?? 0, sp) : p.bestSpeed,
-      mastered: p.mastered || (hands === "both" && !settings.wait && sp >= 1 && acc != null && acc >= 0.95),
-    }));
-    if (practising && acc != null) {
+    const acc = practising ? accuracyOf(s) : null;
+    const done = run.current;
+    const sp = Math.min(done.tempo, speedRef.current);
+    run.current = { ...NO_RUN, choice: done.choice };
+    if (done.whole) onProgressRef.current((p) => withRun(p, done, acc, hands === "both" && !settings.wait));
+    if (acc != null) {
       const grade = acc >= 0.95 ? "Superb" : acc >= 0.85 ? "Well played" : acc >= 0.7 ? "Getting there" : "Keep at it";
       toast({ tone: acc >= 0.85 ? "good" : "info", title: `${grade} · ${(acc * 100).toFixed(1)}%`, message: `${s.perfect} perfect, ${s.good} good, ${s.missed} missed, ${s.wrong} wrong · best streak ${s.bestStreak} · ${Math.round(sp * 100)}% tempo` }, 9000);
     }
-  }, [practising, hands, settings.wait, toast]);
+  }, [practising, hands, settings.wait, run, toast]);
   const finishRef = useRef(finish);
   finishRef.current = finish;
 
@@ -212,6 +224,7 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
         else if (run && Math.abs(drift) > 0.008) clock.current = { ...c, pos: predicted + drift * 0.25, at: t };
         if (s.playing !== playingRef.current) setPlaying(s.playing);
         lv.waiting.set(s.waiting);
+        if (seen.current.finished === null) seen.current.count = s.score.count;
         if (s.score.count !== seen.current.count) {
           seen.current.count = s.score.count;
           if (s.score.last === "wrong") {
@@ -220,7 +233,7 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
             setTimeout(() => { const m = { ...lv.missKeys.get() }; delete m[k]; lv.missKeys.set(m); }, 320);
           }
         }
-        if (s.finished && !seen.current.finished) finishRef.current(s.score);
+        if (s.finished && seen.current.finished === false) finishRef.current(s.score);
         seen.current.finished = s.finished;
       } catch {
         /* engine unavailable: shown in the status line */
@@ -271,13 +284,16 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
     setClock(pos, true);
     setPlaying(true);
     hold(400);
-    if (practising) seen.current.count = 0;
+    const next = pressPlay(run.current, pos, first, speedRef.current, !!loop);
+    run.current = next.run;
+    const afresh = practising && next.fresh;
+    if (afresh) seen.current.count = 0;
     (async () => {
       if (restart) await engine.seek(pos);
-      if (practising) await engine.resetScore();
+      if (afresh) await engine.resetScore();
       await engine.play();
     })().catch(() => {});
-  }, [song, leadIn, practising, loop, getNow]);
+  }, [song, first, leadIn, practising, loop, run, getNow]);
 
   // Playing along on a MIDI keyboard isn't input to Windows: without this the screen would go
   // dark in the middle of a song.
@@ -303,12 +319,21 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
   }, [active, playing]);
 
   const clampPos = useCallback((t: number) => Math.max(-leadIn, Math.min(song.duration, t)), [leadIn, song]);
+  /** The music goes to another place: does the run through the song still count? */
+  const jumped = useCallback((from: number, to: number, playing: boolean) => {
+    const next = jump(run.current, from, to, first, speedRef.current, !!loop, playing);
+    run.current = next.run;
+    if (!practising || !next.fresh) return;
+    seen.current.count = 0;
+    engine.resetScore().catch(() => {});
+  }, [first, loop, practising, run]);
   const seekTo = useCallback((t: number) => {
     const pos = clampPos(t);
+    jumped(getNow(), pos, playingRef.current);
     setClock(pos);
     hold(350);
     engine.seek(pos).catch(() => {});
-  }, [clampPos]);
+  }, [clampPos, jumped, getNow]);
 
   // Dragging the notes, the seek bar or the mouse wheel: playback pauses while the
   // music moves under the cursor, then carries on from wherever it was left.
@@ -316,10 +341,10 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
     const api: Scrub = {
       begin() {
         if (scrubbing.current) return;
-        const was = playingRef.current;
-        scrubbing.current = { wasPlaying: was, timer: 0 };
+        const was = playingRef.current, from = getNow();
+        scrubbing.current = { wasPlaying: was, from, timer: 0 };
         if (was) {
-          setClock(getNow(), false);
+          setClock(from, false);
           engine.pause().catch(() => {});
         }
       },
@@ -332,6 +357,7 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
         clearTimeout(st.timer);
         scrubbing.current = null;
         const pos = clock.current.pos;
+        jumped(st.from, pos, st.wasPlaying);
         setClock(pos, st.wasPlaying);
         hold(450);
         engine.seek(pos).then(() => (st.wasPlaying ? engine.play() : undefined)).catch(() => {});
@@ -345,7 +371,7 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, on
       },
     };
     return api;
-  }, [getNow, clampPos]);
+  }, [getNow, clampPos, jumped]);
 
   // The clock switches at once; the engine hears of it as the app passes the new tempo back.
   const changeSpeed = useCallback((x: number) => {
