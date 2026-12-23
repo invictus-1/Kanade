@@ -97,10 +97,25 @@ impl AppState {
 }
 
 #[cfg(windows)]
+/// Whether `KANADE_INSTRUMENTS` and `KANADE_SONGS` count: only while developing and in the test build with a name of
+/// its own. A released Kanade takes its pianos from beside itself only.
+fn may_look_elsewhere(identifier: &str, debug: bool) -> bool {
+    debug || identifier == "app.kanade.problemtest"
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn a_released_kanade_looks_nowhere_else() {
+    let released = include_str!("../tauri.conf.json");
+    assert!(released.contains(r#""identifier": "app.kanade.player""#) && !may_look_elsewhere("app.kanade.player", false));
+    assert!(may_look_elsewhere("app.kanade.problemtest", false) && may_look_elsewhere("app.kanade.player", true));
+}
+
+#[cfg(windows)]
 /// Looks for a folder next to the executable. Debug builds also try the working directory
 /// and walk up a few levels, so they work from `target/debug` during development.
-fn find_dir(name: &str, env: &str) -> Option<PathBuf> {
-    if let Ok(p) = std::env::var(env) {
+fn find_dir(name: &str, env: &str, elsewhere: bool) -> Option<PathBuf> {
+    if let Some(p) = std::env::var(env).ok().filter(|_| elsewhere) {
         let p = PathBuf::from(p);
         if p.is_dir() {
             return Some(p);
@@ -761,7 +776,10 @@ pub fn run() {
             }
             let file = cache_dir.map(|d| d.join("library-v2.json"));
             #[cfg(windows)]
-            let (instruments_dir, songs_dir) = (find_dir("instruments", "KANADE_INSTRUMENTS"), find_dir("songs", "KANADE_SONGS"));
+            let (instruments_dir, songs_dir) = {
+                let elsewhere = may_look_elsewhere(&app.config().identifier, cfg!(debug_assertions));
+                (find_dir("instruments", "KANADE_INSTRUMENTS", elsewhere), find_dir("songs", "KANADE_SONGS", elsewhere))
+            };
             // The phone's songs, the one that comes with Kanade included, are one folder: the page names it (Files.kt).
             #[cfg(not(windows))]
             let (instruments_dir, songs_dir) = (app.path().app_data_dir().ok().map(|d| d.join("files")), None);
