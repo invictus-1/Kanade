@@ -3,6 +3,7 @@
 //!
 //! A background thread looks for devices every two seconds, so a keyboard
 //! plugged in after start-up connects by itself and an unplugged one lets go.
+//! While MIDI input is off, it doesn't look.
 
 use crate::problem_list::Problem;
 use crate::problems::{note, Detail};
@@ -73,7 +74,10 @@ impl MidiIn {
         std::thread::Builder::new()
             .name("kanade-midi".into())
             .spawn(move || loop {
-                worker.tick(&app, engine.as_ref());
+                let on = worker.inner.lock().unwrap().enabled;
+                if on {
+                    worker.tick(&app, engine.as_ref());
+                }
                 std::thread::sleep(Duration::from_secs(2));
             })
             .ok();
