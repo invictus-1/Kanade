@@ -9,6 +9,7 @@ import { Library, LIBRARY_VIEW, type LibraryView } from "./screens/Library";
 import { SettingsScreen, type Section } from "./screens/Settings";
 import { Player } from "./screens/Player";
 import { bridge, isPhone, onPhone } from "./phone";
+import { cameBack, oneWaiting, wantsFolders } from "./quiet";
 import { CHECK_EVERY, NOTICE_EVERY, waitingUpdate } from "./updates";
 import { NO_RUN, type Run } from "./run";
 
@@ -205,7 +206,7 @@ export default function App() {
   const libraryRef = useRef<LibraryData | null>(null);
   // Reads can overlap (a folder added while the last read runs): only the newest one counts.
   const scanSeq = useRef(0);
-  const scan = useCallback(async (force = false, quiet = false) => {
+  const read = useCallback(async (force: boolean, quiet: boolean) => {
     const seq = ++scanSeq.current;
     if (!quiet) setScanning(true);
     try {
@@ -214,6 +215,7 @@ export default function App() {
       const before = libraryRef.current;
       libraryRef.current = lib;
       setLibrary(lib);
+      if (!isPhone && cameBack(before?.roots, lib.roots)) engine.watchFolders(settings.folders).catch(() => {});
       if (force) toast({ tone: "good", title: "Library refreshed", message: `${lib.songs.length.toLocaleString("en-US")} songs, read in ${(lib.milliseconds / 1000).toFixed(1)} s.` }, 3000);
       else if (quiet && before) {
         // A watched folder changed: say what arrived or left.
@@ -231,6 +233,13 @@ export default function App() {
       if (seq === scanSeq.current) setScanning(false);
     }
   }, [settings.folders, toast]);
+  const reading = useRef<Promise<void> | null>(null);
+  const scan = useCallback((force = false, quiet = false) => {
+    const p: Promise<void> = read(force, quiet).finally(() => {
+      if (reading.current === p) reading.current = null;
+    });
+    return (reading.current = p);
+  }, [read]);
 
   useEffect(() => {
     scan(false);
@@ -241,7 +250,8 @@ export default function App() {
   // Watched folders changed on disk: read again (the cache makes this quick).
   const scanRef = useRef(scan);
   scanRef.current = scan;
-  useEffect(() => engine.on("library-changed", () => void scanRef.current(false, true)), []);
+  // In a busy folder changes come faster than the library is read: one reading then does for all of them.
+  useEffect(() => engine.on("library-changed", oneWaiting(() => reading.current, () => scanRef.current(false, true))), []);
 
   // ---------- MIDI keyboard ----------
   const [midi, setMidi] = useState<MidiDevices | null>(null);
@@ -271,9 +281,12 @@ export default function App() {
     setProgress((all) => ({ ...all, [path]: f(all[path] ?? NEW_PROGRESS) }));
   }, [setProgress]);
 
+  const suggested = useRef(false);
   useEffect(() => {
-    if (!isPhone) engine.suggestFolders().then(setSuggestions).catch(() => {});
-  }, []);
+    if (isPhone || suggested.current || !wantsFolders(settings.folders, screen, settingsSection)) return;
+    suggested.current = true;
+    engine.suggestFolders().then(setSuggestions).catch(() => {});
+  }, [settings.folders, screen, settingsSection]);
 
   const toggleFavourite = useCallback((path: string) => {
     setFavourites((f) => (f.includes(path) ? f.filter((x) => x !== path) : [path, ...f]));

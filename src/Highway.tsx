@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef } from "react";
 import type { SongNote } from "./engine";
 import { layout } from "./keys";
 import { isPhone } from "./phone";
+import { whenChanged } from "./quiet";
 import { DEFAULT_NAMES, noteName, type NameOptions } from "./noteNames";
 
 /** Index of the first note that starts at or after `t` (notes sorted by start). */
@@ -200,10 +201,24 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
       }
     };
 
+    // A picture is only drawn when it differs from the last one: a paused song costs nothing. `redo` goes up when
+    // it is needed all the same: the note names' font has arrived, or Windows had taken the picture away.
+    let redo = 0;
+    const again = () => {
+      redo++;
+      names = null;
+    };
+    document.fonts.addEventListener("loadingdone", again);
+    c.addEventListener("contextrestored", again);
+    const look = whenChanged(() => {
+      const L = live.current;
+      return [L.getNow(), L.display, L.map, L.windowSec, L.labels, L.labelScale, L.names, colours, W, H, dpr, redo];
+    }, () => paint());
+
     let raf = 0;
     const draw = () => {
       raf = requestAnimationFrame(draw);
-      paint();
+      look();
     };
     const paint = () => {
       const L = live.current;
@@ -284,6 +299,8 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
       cancelAnimationFrame(raf);
       ro.disconnect();
       themeWatch.disconnect();
+      document.fonts.removeEventListener("loadingdone", again);
+      c.removeEventListener("contextrestored", again);
       dprQuery?.removeEventListener("change", onDpr);
     };
   }, []);

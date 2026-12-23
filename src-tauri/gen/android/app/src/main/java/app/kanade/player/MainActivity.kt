@@ -117,18 +117,22 @@ class MainActivity : TauriActivity() {
     /** Kanade's licence and those of everything in it. */
     @JavascriptInterface fun licences(): String = assets.open("licences.txt").bufferedReader().use { it.readText() }
 
-    /** The playing screen: lying on its side, without the system's bars, and the screen stays on. */
+    /** The playing screen: lying on its side, without the system's bars. */
     @JavascriptInterface fun stage(on: Boolean) = runOnUiThread {
       requestedOrientation = if (on) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
       val bars = WindowCompat.getInsetsController(window, window.decorView)
       bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
       if (on) {
         bars.hide(WindowInsetsCompat.Type.systemBars())
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       } else {
         bars.show(WindowInsetsCompat.Type.systemBars())
-        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
       }
+    }
+
+    /** The screen stays on, or goes dark as Android's settings say. */
+    @JavascriptInterface fun awake(on: Boolean) = runOnUiThread {
+      if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+      else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
 
     @JavascriptInterface fun sound(on: Boolean) {

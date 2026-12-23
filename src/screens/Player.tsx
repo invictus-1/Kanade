@@ -11,6 +11,7 @@ import { NoteNameOptions } from "../NoteNameOptions";
 import { bridge, isPhone } from "../phone";
 import { choose, jump, NO_RUN, pressPlay, withRun, type Run } from "../run";
 import { LEVELS, type Hands, type Intensity, type KeyEffect, type Settings, type SongProgress } from "../store";
+import { stayAwake } from "../quiet";
 import type { PianoState, Toast } from "../App";
 
 const SHORT_NAMES: Record<string, string> = { "accurate-salamander": "Accurate", salamander: "Salamander" };
@@ -238,7 +239,8 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, ru
       } catch {
         /* engine unavailable: shown in the status line */
       } finally {
-        if (alive) timer = window.setTimeout(poll, 60);
+        // Paused, little changes, and the page itself knows what it asked for.
+        if (alive) timer = window.setTimeout(poll, playingRef.current ? 60 : 250);
       }
     };
     poll();
@@ -298,7 +300,7 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, ru
   // Playing along on a MIDI keyboard isn't input to Windows: without this the screen would go
   // dark in the middle of a song.
   useEffect(() => {
-    // (On a phone Android keeps the screen on for as long as the player is open.)
+    // (On a phone Android does it, see below.)
     if (!active || !playing || isPhone || !navigator.wakeLock) return;
     let lock: WakeLockSentinel | null = null, gone = false;
     const hold = () => {
@@ -317,6 +319,13 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, ru
       lock?.release().catch(() => {});
     };
   }, [active, playing]);
+
+  // On a phone the screen stays on while the song plays, waiting for a key included, and a while after.
+  const [awake] = useState(() => (bridge ? stayAwake((on) => bridge!.awake(on)) : null));
+  useEffect(() => {
+    if (active) awake?.playing(playing);
+  }, [active, playing, awake]);
+  useEffect(() => (active && awake ? () => awake.stop() : undefined), [active, awake]);
 
   const clampPos = useCallback((t: number) => Math.max(-leadIn, Math.min(song.duration, t)), [leadIn, song]);
   /** The music goes to another place: does the run through the song still count? */

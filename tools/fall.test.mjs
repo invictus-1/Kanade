@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { countIn, visibleSongSeconds } from "../src/fall.ts";
+// The suite only runs this file: the others come along.
+import "./run.test.mjs";
+import "./quiet.test.mjs";
 
 test("silent count follows the first note in real seconds", () => {
   assert.deepEqual([-2, -1.5, -1, -0.5, 0, 1].map(t => countIn(0, t, 0.5)), ["", "3", "2", "1", "", ""]);

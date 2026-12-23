@@ -11,6 +11,8 @@ interface Bridge {
   addFolder(): void;
   remove(path: string): boolean;
   stage(on: boolean): void;
+  /** Keep the screen on, or let Android turn it off as usual. */
+  awake(on: boolean): void;
   /** Kanade is about to play, or has stopped: other apps make way, and Kanade for them ("quiet"). */
   sound(on: boolean): void;
   lightBars(light: boolean): void;
@@ -125,6 +127,7 @@ function standIn(): Bridge {
     addFolder: () => tell({ kind: "added", added: 12, had: 0, not: 3, unread: 0, full: false }),
     remove: () => true,
     stage: () => {},
+    awake: () => {},
     sound: () => {},
     lightBars: () => {},
     licences: () => "The licences are in the app.",
