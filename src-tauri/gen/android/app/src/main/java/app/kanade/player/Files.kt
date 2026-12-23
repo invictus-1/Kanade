@@ -218,7 +218,8 @@ class Files(private val activity: ComponentActivity, private val tell: (JSONObje
 
     /** File names may be 255 bytes long, and a kanji takes three. */
     private fun short(s: String, bytes: Int): String {
-        var out = s
+        // No name is this long: a much longer one would keep the loop busy for minutes.
+        var out = s.take(200)
         while (out.toByteArray().size > bytes) out = out.dropLast(if (out.length > 1 && out.last().isLowSurrogate()) 2 else 1)
         return out.trim()
     }

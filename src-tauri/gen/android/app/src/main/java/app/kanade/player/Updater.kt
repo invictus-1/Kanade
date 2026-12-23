@@ -13,6 +13,7 @@ import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -20,7 +21,7 @@ import java.net.URL
 import java.security.MessageDigest
 
 /**
- * Updates on the phone, as on Windows (src-tauri/src/update.rs): ask GitHub for Kanade's latest release, download its
+ * Updates on the phone, as on Windows (src-tauri/src/update.rs): ask GitHub for Kanade's releases, download the newest
  * APK when asked to, check it against the SHA-256 GitHub gives for it, make sure it is Kanade, the version GitHub
  * named and signed with the same key as this install, and hand it to Android's installer, which asks before it
  * installs. Songs, progress and settings stay. The same as Tenki's.
@@ -131,21 +132,32 @@ class Updater(private val activity: Activity, private val tell: (JSONObject) -> 
     }
     fun unregister() = try { activity.unregisterReceiver(receiver) } catch (_: Exception) {}
 
+    /** The newest release with a phone file, and what GitHub says about it. A newer one without is for Windows only. */
     private fun latest(): Pair<Apk?, JSONObject> {
-        val r = JSONObject(get(testFeed ?: "https://api.github.com/repos/$repo/releases/latest"))
-        val label = r.optString("tag_name")
-        val tag = label.removePrefix("v").removePrefix("V")
-        if (!stable(tag) || label !in listOf(tag, "v$tag", "V$tag")) throw Stop("github")
-        val assets = r.optJSONArray("assets") ?: return null to r
-        for (i in 0 until assets.length()) {
-            val a = assets.getJSONObject(i)
-            val name = a.optString("name")
-            val url = a.optString("browser_download_url")
-            if (name == "Kanade-$tag.apk" && allowed(url, label, name)) {
-                return Apk(tag, url, a.optLong("size"), a.optString("digest").removePrefix("sha256:").lowercase().ifEmpty { null }) to r
+        val text = get(testFeed ?: "https://api.github.com/repos/$repo/releases?per_page=30").trim()
+        val list = if (text.startsWith("[")) JSONArray(text) else JSONArray().put(JSONObject(text))
+        var best: Pair<Apk?, JSONObject> = null to JSONObject()
+        var known = false
+        for (n in 0 until list.length()) {
+            val r = list.getJSONObject(n)
+            if (r.optBoolean("draft") || r.optBoolean("prerelease")) continue
+            val label = r.optString("tag_name")
+            val tag = label.removePrefix("v").removePrefix("V")
+            if (!stable(tag) || label !in listOf(tag, "v$tag", "V$tag")) continue
+            known = true
+            if (best.first?.let { newer(tag, it.version) } == false) continue
+            val assets = r.optJSONArray("assets") ?: continue
+            for (i in 0 until assets.length()) {
+                val a = assets.getJSONObject(i)
+                val name = a.optString("name")
+                val url = a.optString("browser_download_url")
+                if (name == "Kanade-$tag.apk" && allowed(url, label, name)) {
+                    best = Apk(tag, url, a.optLong("size"), a.optString("digest").removePrefix("sha256:").lowercase().ifEmpty { null }) to r
+                }
             }
         }
-        return null to r
+        if (!known) throw Stop("github")
+        return best
     }
 
     private fun stable(s: String): Boolean = s.split('.').let { parts ->
