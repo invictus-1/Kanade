@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { K } from "./ds";
 import { ACCIDENTALS, NAME_STYLES, type Accidentals, type NameStyle } from "./noteNames";
 import type { Settings } from "./store";
+import { percent, t } from "./words";
 
 interface Props {
   settings: Settings;
@@ -42,26 +43,26 @@ export function NoteNameOptions({ settings, update, onOpen }: Props) {
       <button
         type="button"
         className={"kd-iconbtn kd-iconbtn-quiet kd-iconbtn-md nn-toggle" + (open ? " is-active" : "")}
-        aria-label="Note names"
+        aria-label={t("Note names")}
         aria-expanded={open}
-        title="Note names: size and style"
+        title={t("Note names: size and style")}
         onClick={() => setOpen((o) => !o)}
       >
         <span aria-hidden>Aa</span>
       </button>
       {open ? (
         // A slider keeps the keyboard after a drag unless let go, and the player's keys stop working.
-        <div className="nn-pop" role="dialog" aria-label="Note names" onPointerUp={(e) => { if (e.target instanceof HTMLInputElement && e.target.type === "range") e.target.blur(); }}>
-          <K.Toggle label="Note names" description="On the falling notes and the keys" checked={settings.labels} onChange={(v: boolean) => update({ labels: v })} />
+        <div className="nn-pop" role="dialog" aria-label={t("Note names")} onPointerUp={(e) => { if (e.target instanceof HTMLInputElement && e.target.type === "range") e.target.blur(); }}>
+          <K.Toggle label={t("Note names")} description={t("On the falling notes and the keys")} checked={settings.labels} onChange={(v: boolean) => update({ labels: v })} />
           <div className={"nn-body" + (settings.labels ? "" : " is-off")}>
-            <K.Slider label="Size" value={settings.noteSize} min={70} max={200} step={10} onChange={(v: number) => update({ noteSize: v })} format={(v: number) => (v === 100 ? "Standard" : `${v}%`)} />
+            <K.Slider label={t("Size")} value={settings.noteSize} min={70} max={200} step={10} onChange={(v: number) => update({ noteSize: v })} format={(v: number) => (v === 100 ? t("Standard") : percent(v / 100))} />
             <div className="nn-row">
-              <span className="nn-label">Names</span>
-              <K.SegmentedControl size="sm" label="Names" value={settings.nameStyle} onChange={(v: string) => update({ nameStyle: v as NameStyle })} options={NAME_STYLES} />
+              <span className="nn-label">{t("Names||of notes")}</span>
+              <K.SegmentedControl size="sm" label={t("Names||of notes")} value={settings.nameStyle} onChange={(v: string) => update({ nameStyle: v as NameStyle })} options={NAME_STYLES} />
             </div>
             <div className="nn-row">
-              <span className="nn-label">Black keys</span>
-              <K.SegmentedControl size="sm" label="Black keys" value={settings.accidentals} onChange={(v: string) => update({ accidentals: v as Accidentals })} options={ACCIDENTALS} />
+              <span className="nn-label">{t("Black keys")}</span>
+              <K.SegmentedControl size="sm" label={t("Black keys")} value={settings.accidentals} onChange={(v: string) => update({ accidentals: v as Accidentals })} options={ACCIDENTALS} />
             </div>
           </div>
         </div>

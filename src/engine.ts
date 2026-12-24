@@ -83,6 +83,8 @@ const real = {
   clearProblems: () => invoke<boolean>("clear_problems"),
   recordProblems: (on: boolean) => invoke<boolean>("record_problems", { on }),
   /** Where the page failed. It takes numbers only. */
+  /** What the messages of the app's other half are written in. */
+  speak: (language: string) => invoke<void>("speak", { language }),
   pageProblem: (whole: boolean, line: number, column: number) => invoke<void>("page_problem", { whole, line, column }),
   /** Subscribes to an engine event; returns the unsubscribe function. */
   on: <T,>(event: "midi-note" | "midi-devices" | "library-changed" | "update-progress" | "open-settings", cb: (payload: T) => void): (() => void) => {
@@ -207,6 +209,7 @@ function makePreviewEngine(): typeof real {
     problemLog: async () => problems,
     clearProblems: async () => { problems = { ...problems, list: [], report: "" }; return true; },
     recordProblems: async (on) => { problems = { on, list: [], report: "" }; return true; },
+    speak: async () => {},
     pageProblem: async (whole, line, column) => {
       const e: ProblemEntry = { when: "2026-12-12 16:40", version: __APP_VERSION__, place: "Kanade's window", what: whole ? "The whole window stopped working." : "Part of the window stopped working.", fix: "Close Kanade and open it again.", code: whole ? 4 : 3, detail: `page ${line}:${column}`, spot: "lib.rs 1", times: 1 };
       if (problems.on) problems = { ...problems, list: [e, ...problems.list] };

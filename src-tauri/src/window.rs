@@ -389,7 +389,9 @@ pub fn refuses() -> bool {
         return false;
     }
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
-    let text = wide("Close this window and open Kanade normally, without Run as administrator. This also applies to setup and removal.");
+    // Before there is a window, so in the language of Windows.
+    crate::words::set(crate::words::Lang::from_windows());
+    let text = wide(&crate::words::tr("Close this window and open Kanade normally, without Run as administrator. This also applies to setup and removal."));
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide("Kanade").as_ptr(), 0x40) };
     true
 }

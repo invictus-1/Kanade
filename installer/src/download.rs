@@ -3,6 +3,7 @@
 //! the whole stream has passed its SHA-256 check. Dropped connections resume where they
 //! stopped (HTTP Range).
 
+use crate::words::{put, tr};
 use crate::payload::{self, read_pack_header, PackHeader, Remote};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -37,12 +38,12 @@ impl Resuming {
             req = req.set("Range", &format!("bytes={}-", self.pos));
         }
         let resp = req.call().map_err(|e| match e {
-            ureq::Error::Status(404, _) => other("The piano download wasn't found on GitHub. This installer may be out of date; download a new one."),
-            ureq::Error::Status(code, _) => other(format!("GitHub answered with an error ({code}) while downloading the pianos.")),
-            ureq::Error::Transport(t) => other(format!("Couldn't reach GitHub to download the pianos. Check the internet connection and try again. ({t})")),
+            ureq::Error::Status(404, _) => other(tr("The piano download wasn't found on GitHub. This installer may be out of date; download a new one.")),
+            ureq::Error::Status(code, _) => other(put("GitHub answered with an error ({code}) while downloading the pianos.", &[("code", &code)])),
+            ureq::Error::Transport(t) => other(put("Couldn't reach GitHub to download the pianos. Check the internet connection and try again. ({e})", &[("e", &t)])),
         })?;
         if self.pos > 0 && resp.status() != 206 {
-            return Err(other("The download server can't resume, so the pianos would have to start over. Try again."));
+            return Err(other(tr("The download server can't resume, so the pianos would have to start over. Try again.")));
         }
         if self.pos > 0 {
             self.resumes += 1;
@@ -85,7 +86,7 @@ impl Read for Resuming {
             }
             let want = buf.len().min((self.size - self.pos) as usize);
             match self.body.as_mut().unwrap().read(&mut buf[..want]) {
-                Ok(0) => self.fail(other("The download stopped early."))?,
+                Ok(0) => self.fail(other(tr("The download stopped early.")))?,
                 Ok(n) => {
                     self.pos += n as u64;
                     self.failures = 0;
@@ -236,16 +237,16 @@ fn old_staging_folders_go_and_nothing_else() {
 fn pack_paths(name: &str, header: &PackHeader) -> Result<Vec<std::path::PathBuf>, String> {
     if name.is_empty() || header.name != name || header.files.is_empty()
         || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
-        return Err("The piano download has an unexpected name or is empty.".into());
+        return Err(tr("The piano download has an unexpected name or is empty."));
     }
     let folder = format!("instruments/{name}/");
     let mut seen = std::collections::HashSet::new();
     let mut places = Vec::with_capacity(header.files.len());
     for f in &header.files {
-        let rel = payload::safe_path(&f.path).ok_or("The piano download contains an unsafe file name.")?;
+        let rel = payload::safe_path(&f.path).ok_or_else(|| tr("The piano download contains an unsafe file name."))?;
         if !f.path.starts_with(&folder) || !seen.insert(f.path.to_lowercase())
             || crate::PROTECTED.iter().any(|p| rel.as_os_str().eq_ignore_ascii_case(p)) {
-            return Err("The piano download contains a duplicate file or a file outside its folder.".into());
+            return Err(tr("The piano download contains a duplicate file or a file outside its folder."));
         }
         places.push(rel);
     }
@@ -279,47 +280,47 @@ fn download_and_place(remote: &Remote, dir: &Path, staging: &Path, drop_at: Opti
     // Every name is checked before anything is written, and the sizes must add up to the pack.
     let places = pack_paths(&remote.name, &header)?;
     if places.iter().any(|rel| crate::blocked_component(dir, &dir.join(rel)).is_some()) {
-        return Err("The piano folder contains a link or unreadable path.".into());
+        return Err(tr("The piano folder contains a link or unreadable path."));
     }
     let total = header.files.iter().try_fold(header_len, |sum, f| sum.checked_add(f.size));
     if total != Some(remote.size) || header_len.checked_add(remote.installed) != Some(remote.size) {
-        return Err("The piano download was damaged on the way. Try again.".into());
+        return Err(tr("The piano download was damaged on the way. Try again."));
     }
     let mut buf = vec![0u8; 1 << 20];
     for (f, rel) in header.files.iter().zip(&places) {
         let target = staging.join(rel);
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("Couldn't create {}: {e}", parent.display()))?;
+            fs::create_dir_all(parent).map_err(|e| put("Couldn't create {folder}: {e}", &[("folder", &parent.display()), ("e", &e)]))?;
         }
-        let mut out = File::create_new(&target).map_err(|e| format!("Couldn't write {}: {e}", target.display()))?;
+        let mut out = File::create_new(&target).map_err(|e| put("Couldn't write {file}: {e}", &[("file", &target.display()), ("e", &e)]))?;
         let mut left = f.size;
         while left > 0 {
             let chunk = left.min(buf.len() as u64) as usize;
             let n = r.read(&mut buf[..chunk]).map_err(|e| e.to_string())?;
             if n == 0 {
-                return Err("The piano download ended early. Try again.".into());
+                return Err(tr("The piano download ended early. Try again."));
             }
-            out.write_all(&buf[..n]).map_err(|e| format!("Couldn't write {}: {e}", target.display()))?;
+            out.write_all(&buf[..n]).map_err(|e| put("Couldn't write {file}: {e}", &[("file", &target.display()), ("e", &e)]))?;
             left -= n as u64;
             progress(r.inner.pos, &f.path);
         }
     }
     let digest: String = r.hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
     if r.inner.pos != remote.size || digest != remote.sha256 {
-        return Err("The piano download was damaged on the way. Try again.".into());
+        return Err(tr("The piano download was damaged on the way. Try again."));
     }
     // Verified: move each file over whatever was there (same drive, so this is quick).
     for rel in &places {
         let from = staging.join(rel);
         let to = dir.join(rel);
         if !to.starts_with(dir) || crate::blocked_component(dir, &to).is_some() || crate::blocked_component(staging, &from).is_some() {
-            return Err("The piano download contains an unsafe file name.".into());
+            return Err(tr("The piano download contains an unsafe file name."));
         }
         if let Some(parent) = to.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("Couldn't create {}: {e}", parent.display()))?;
+            fs::create_dir_all(parent).map_err(|e| put("Couldn't create {folder}: {e}", &[("folder", &parent.display()), ("e", &e)]))?;
         }
         // `rename` replaces an existing file on Windows.
-        fs::rename(&from, &to).map_err(|e| format!("Couldn't write {}: {e}", to.display()))?;
+        fs::rename(&from, &to).map_err(|e| put("Couldn't write {file}: {e}", &[("file", &to.display()), ("e", &e)]))?;
     }
     Ok((header, r.inner.resumes))
 }

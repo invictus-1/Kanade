@@ -57,7 +57,9 @@ export declare function NoteHighway(props: NoteHighwayProps): React.ReactElement
 export interface TransportBarProps { title: string; composer?: string; position?: number; duration?: number; loop?: [number, number]; tempo?: number; hand?: 'left' | 'both' | 'right'; wait?: boolean; playing?: boolean; onPlayChange?: (playing: boolean) => void; className?: string }
 export declare function TransportBar(props: TransportBarProps): React.ReactElement;
 
-export interface ScoreHUDProps { accuracy: number; streak: number; score: number; judgement?: 'Perfect' | 'Good' | 'Miss'; judgeKey?: number; countUp?: boolean; className?: string }
+export interface ScoreHUDProps { accuracy: number; streak: number; score: number; judgement?: 'Perfect' | 'Good' | 'Miss'; judgeKey?: number; countUp?: boolean; className?: string;
+  /** What it says, in the app's language. */
+  words?: { accuracy: string; streak: string; score: string; judgement: Record<'Perfect' | 'Good' | 'Miss', string>; percent: (n: number) => string; number: (n: number) => string } }
 export declare function ScoreHUD(props: ScoreHUDProps): React.ReactElement;
 
 export interface ThemeCardProps { theme: 'noir' | 'ivory' | 'amethyst' | 'velvet' | 'rosewood'; name: string; description: string; selected?: boolean; onClick?: () => void; className?: string }
@@ -66,7 +68,7 @@ export declare function ThemeCard(props: ThemeCardProps): React.ReactElement;
 export interface InstallerPanelProps { stage?: 'welcome' | 'location' | 'installing' | 'ready'; progress?: number; autoplay?: boolean; className?: string }
 export declare function InstallerPanel(props: InstallerPanelProps): React.ReactElement;
 
-export interface ToastProps { tone?: 'info' | 'good' | 'warn' | 'miss'; title: string; message?: string; icon?: IconName; action?: string; onAction?: () => void; onClose?: () => void; className?: string }
+export interface ToastProps { tone?: 'info' | 'good' | 'warn' | 'miss'; title: string; message?: string; icon?: IconName; action?: string; onAction?: () => void; onClose?: () => void; closeLabel?: string; className?: string }
 export declare function Toast(props: ToastProps): React.ReactElement;
 
 declare global {

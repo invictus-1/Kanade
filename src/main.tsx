@@ -3,11 +3,16 @@ import { createRoot } from "react-dom/client";
 import "./fonts";
 import "./ds"; // design system: sets window.React, then loads the component bundle
 import "./app.css";
+import "./lang.css";
 import App from "./App";
 import { noteBroken, watchPage } from "./problems";
 import { resetStored } from "./store";
+import { engine } from "./engine";
+import { lang, t, wear } from "./words";
 
 watchPage();
+wear();
+engine.speak(lang).catch(() => {});
 
 /** If the app breaks, a way out instead of a blank window. Plain markup: the design system may be what broke. */
 class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
@@ -23,12 +28,12 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: Error | 
     if (!error) return this.props.children;
     return (
       <div className="crash" role="alert">
-        <h1>Something went wrong</h1>
-        <p>Kanade ran into a problem it couldn't get past. Reloading usually sorts it out. If it keeps happening, resetting clears Kanade's settings, favourites and progress; your MIDI files and pianos aren't touched.</p>
+        <h1>{t("Something went wrong")}</h1>
+        <p>{t("Kanade ran into a problem it couldn't get past. Reloading usually sorts it out. If it keeps happening, resetting clears Kanade's settings, favourites and progress; your MIDI files and pianos aren't touched.")}</p>
         <code>{error.message}</code>
         <div className="crash-actions">
-          <button type="button" className="is-primary" onClick={() => location.reload()}>Reload</button>
-          <button type="button" onClick={() => { resetStored(); location.reload(); }}>Reset settings and reload</button>
+          <button type="button" className="is-primary" onClick={() => location.reload()}>{t("Reload")}</button>
+          <button type="button" onClick={() => { resetStored(); location.reload(); }}>{t("Reset settings and reload")}</button>
         </div>
       </div>
     );

@@ -374,13 +374,14 @@
   }
   function ScoreHUD(p) {
     var acc = useCountUp(p.accuracy || 0, p.countUp ? 900 : 0), score = useCountUp(p.score || 0, p.countUp ? 900 : 0);
-    var j = p.judgement, jt = j ? j.toLowerCase() : '';
+    var j = p.judgement, jt = j ? j.toLowerCase() : '', w = p.words || {};
+    var share = w.percent || function (n) { return n.toFixed(1) + '%'; }, whole = w.number || function (n) { return n.toLocaleString('en-US'); };
     return h('div', { className: cx('kd-hud', p.className), role: 'status' },
-      h('div', { className: 'kd-hud-acc' }, h('span', { className: 'kd-label' }, 'Accuracy'), h('span', { className: 'kd-hud-big' }, acc.toFixed(1) + '%')),
+      h('div', { className: 'kd-hud-acc' }, h('span', { className: 'kd-label' }, w.accuracy || 'Accuracy'), h('span', { className: 'kd-hud-big' }, share(acc))),
       h('div', { className: 'kd-hud-stats' },
-        h('div', null, h('span', { className: 'kd-label' }, 'Streak'), h('span', { className: 'kd-mono' }, p.streak || 0)),
-        h('div', null, h('span', { className: 'kd-label' }, 'Score'), h('span', { className: 'kd-mono' }, Math.round(score).toLocaleString('en-US')))),
-      j ? h('div', { key: (p.judgeKey || 0) + j, className: 'kd-hud-judge is-' + jt }, h(Icon, { name: jt === 'miss' ? 'x' : 'check', size: 16, strokeWidth: 2 }), j) : null);
+        h('div', null, h('span', { className: 'kd-label' }, w.streak || 'Streak'), h('span', { className: 'kd-mono' }, p.streak || 0)),
+        h('div', null, h('span', { className: 'kd-label' }, w.score || 'Score'), h('span', { className: 'kd-mono' }, whole(Math.round(score))))),
+      j ? h('div', { key: (p.judgeKey || 0) + j, className: 'kd-hud-judge is-' + jt }, h(Icon, { name: jt === 'miss' ? 'x' : 'check', size: 16, strokeWidth: 2 }), (w.judgement && w.judgement[j]) || j) : null);
   }
 
   /* ---------- ThemeCard ---------- */
@@ -471,7 +472,7 @@
       h('span', { className: 'kd-toast-icon' }, h(Icon, { name: p.icon || TOAST_ICON[tone], size: 18, strokeWidth: 1.75 })),
       h('div', { className: 'kd-toast-text' }, h('div', { className: 'kd-toast-title' }, p.title), p.message ? h('div', { className: 'kd-toast-msg' }, p.message) : null),
       p.action ? h(Button, { variant: 'ghost', size: 'sm', onClick: p.onAction }, p.action) : null,
-      h(IconButton, { icon: 'x', label: 'Dismiss', size: 'sm', onClick: p.onClose }));
+      h(IconButton, { icon: 'x', label: p.closeLabel || 'Dismiss', size: 'sm', onClick: p.onClose }));
   }
 
   var api = { Icon: Icon, Button: Button, IconButton: IconButton, SegmentedControl: SegmentedControl, Slider: Slider, Toggle: Toggle, Tag: Tag, SearchField: SearchField, NavRail: NavRail, DifficultyMeter: DifficultyMeter, SongCard: SongCard, SongRow: SongRow, Keyboard: Keyboard, KeyEffects: KeyEffects, NoteHighway: NoteHighway, TransportBar: TransportBar, ScoreHUD: ScoreHUD, ThemeCard: ThemeCard, InstallerPanel: InstallerPanel, Toast: Toast, DEMO_SONG: DEMO };

@@ -13,15 +13,16 @@ import { choose, jump, NO_RUN, pressPlay, withRun, type Run } from "../run";
 import { LEVELS, type Hands, type Intensity, type KeyEffect, type Settings, type SongProgress } from "../store";
 import { stayAwake } from "../quiet";
 import type { PianoState, Toast } from "../App";
+import { decimal, number, percent, t as say, td, tn } from "../words";
 
 const SHORT_NAMES: Record<string, string> = { "accurate-salamander": "Accurate", salamander: "Salamander" };
 /** Computer keys that play the piano (one octave and a third from C). */
 export const KEYMAP: Record<string, number> = { KeyA: 0, KeyW: 1, KeyS: 2, KeyE: 3, KeyD: 4, KeyF: 5, KeyT: 6, KeyG: 7, KeyY: 8, KeyH: 9, KeyU: 10, KeyJ: 11, KeyK: 12, KeyO: 13, KeyL: 14, KeyP: 15, Semicolon: 16 };
 const HAND_OPTIONS: { value: Hands; label: string }[] = [
-  { value: "none", label: "Listen" },
-  { value: "left", label: "Left" },
-  { value: "right", label: "Right" },
-  { value: "both", label: "Both" },
+  { value: "none", label: say("Listen||no hand plays") },
+  { value: "left", label: say("Left||hand") },
+  { value: "right", label: say("Right||hand") },
+  { value: "both", label: say("Both||hands") },
 ];
 
 /** The design system's keyboard, redrawn only when its props change. */
@@ -188,8 +189,8 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, ru
     run.current = { ...NO_RUN, choice: done.choice };
     if (done.whole) onProgressRef.current((p) => withRun(p, done, acc, hands === "both" && !settings.wait));
     if (acc != null) {
-      const grade = acc >= 0.95 ? "Superb" : acc >= 0.85 ? "Well played" : acc >= 0.7 ? "Getting there" : "Keep at it";
-      toast({ tone: acc >= 0.85 ? "good" : "info", title: `${grade} · ${(acc * 100).toFixed(1)}%`, message: `${s.perfect} perfect, ${s.good} good, ${s.missed} missed, ${s.wrong} wrong · best streak ${s.bestStreak} · ${Math.round(sp * 100)}% tempo` }, 9000);
+      const grade = acc >= 0.95 ? say("Superb") : acc >= 0.85 ? say("Well played") : acc >= 0.7 ? say("Getting there") : say("Keep at it");
+      toast({ tone: acc >= 0.85 ? "good" : "info", title: `${grade} · ${percent(acc, 1)}`, message: say("{perfect} perfect, {good} good, {missed} missed, {wrong} wrong · best streak {streak} · {tempo} tempo", { perfect: s.perfect, good: s.good, missed: s.missed, wrong: s.wrong, streak: s.bestStreak, tempo: percent(sp) }) }, 9000);
     }
   }, [practising, hands, settings.wait, run, toast]);
   const finishRef = useRef(finish);
@@ -403,7 +404,7 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, ru
       if (b - a >= 0.5) {
         onLoop([a, b]);
         seekTo(a);
-      } else toast({ tone: "warn", title: "That loop is too short", message: "Set A and B at least half a second apart." });
+      } else toast({ tone: "warn", title: say("That loop is too short"), message: say("Set A and B at least half a second apart.") });
     }
   }, [loop, loopA, onLoop, seekTo, toast, getNow]);
 
@@ -548,9 +549,9 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, ru
     <div className={"player" + (barsShown ? "" : " is-clear")}>
       <header className="topbar" onPointerDownCapture={isPhone ? holdBars : undefined}>
         <div className="topbar-left">
-          <button className="back" onClick={onBack} aria-label="Back to the library (Esc)">
+          <button className="back" onClick={onBack} aria-label={say("Back to the library (Esc)")}>
             <K.Icon name="chevron-right" size={18} />
-            <span>Library</span>
+            <span>{say("Library")}</span>
           </button>
         </div>
         <div className="topbar-song">
@@ -558,24 +559,24 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, ru
           <div className="song-sub kd-muted">
             {song.subtitle ? <span className="song-subtitle">{song.subtitle}</span> : null}
             <span className={`lvl lvl-${d.level}`}>{LEVELS[d.level]}</span>
-            <span>{Math.round(song.bpm * speed)} BPM · {song.noteCount.toLocaleString("en-US")} notes · {fmtTime(song.duration)}</span>
+            <span>{say("{n} BPM", { n: Math.round(song.bpm * speed) })} · {tn("{n} notes", song.noteCount, { one: "{n} note" })} · {fmtTime(song.duration)}</span>
           </div>
         </div>
         <div className="topbar-actions">
-          {isPhone ? (piano.loading ? <span className="piano-state is-loading" aria-live="polite">Getting the piano ready…</span> : null) : <div className="piano-pick" title={current ? `${current.detail}\n${current.credit}` : undefined}>
+          {isPhone ? (piano.loading ? <span className="piano-state is-loading" aria-live="polite">{say("Getting the piano ready…")}</span> : null) : <div className="piano-pick" title={current ? `${td(current.detail)}\n${current.credit}` : undefined}>
             <K.SegmentedControl
               size="sm"
-              label="Piano"
+              label={say("Piano")}
               value={piano.selected}
               onChange={(v: string) => piano.load(v)}
               options={piano.instruments.filter((i) => i.available).map((i) => ({ value: i.id, label: SHORT_NAMES[i.id] ?? i.name }))}
             />
             <span className={"piano-state" + (piano.loading ? " is-loading" : piano.ready ? " is-ready" : "")} aria-live="polite">
-              {piano.loading ? "Loading…" : piano.ready ? "Ready" : ""}
+              {piano.loading ? say("Loading…") : piano.ready ? say("Ready") : ""}
             </span>
           </div>}
-          <K.IconButton icon="heart" label={favourite ? "Remove from favourites" : "Add to favourites"} active={favourite} onClick={onToggleFavourite} />
-          <K.IconButton icon="settings" label="Settings" onClick={onSettings} />
+          <K.IconButton icon="heart" label={favourite ? say("Remove from favourites") : say("Add to favourites")} active={favourite} onClick={onToggleFavourite} />
+          <K.IconButton icon="settings" label={say("Settings")} onClick={onSettings} />
         </div>
       </header>
 
@@ -604,38 +605,38 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, ru
             <Clock active={active} duration={song.duration} getNow={getNow} /> <span className="kd-muted">/ {fmtTime(song.duration)}</span>
           </div>
           <div className="kd-transport-controls">
-            <K.IconButton icon="skip-back" label="Back to the start (Home)" onClick={() => seekTo(loop ? loop[0] : -leadIn)} />
-            <K.IconButton icon="play" altIcon="pause" variant="play" label={playing ? "Pause (Space)" : "Play (Space)"} active={playing} onClick={togglePlay} disabled={!piano.ready} />
-            <K.IconButton icon="skip-forward" label="Forward 5 seconds (→)" onClick={() => seekTo(getNow() + 5)} />
+            <K.IconButton icon="skip-back" label={say("Back to the start (Home)")} onClick={() => seekTo(loop ? loop[0] : -leadIn)} />
+            <K.IconButton icon="play" altIcon="pause" variant="play" label={playing ? say("Pause (Space)") : say("Play (Space)")} active={playing} onClick={togglePlay} disabled={!piano.ready} />
+            <K.IconButton icon="skip-forward" label={say("Forward 5 seconds (→)")} onClick={() => seekTo(getNow() + 5)} />
           </div>
           <div className="kd-transport-right">
-            <div className="practice-group" title="Which hands you play (Shift+0–3)">
-              <K.SegmentedControl size="sm" label="Hands you play" value={hands} onChange={(v: string) => update({ hands: v as Hands })} options={HAND_OPTIONS} />
-              <K.IconButton icon="hourglass" label={settings.wait ? "Wait for me: on (Shift+W)" : "Wait for me: off (Shift+W)"} active={practising && settings.wait} disabled={!practising} onClick={() => update({ wait: !settings.wait })} />
-              <K.IconButton icon="loop" label={loop ? "Stop looping (Shift+L)" : loopA != null ? "Set loop end B (Shift+L)" : "Set loop start A (Shift+L)"} active={!!loop || loopA != null} onClick={cycleLoop} />
+            <div className="practice-group" title={say("Which hands you play (Shift+0–3)")}>
+              <K.SegmentedControl size="sm" label={say("Hands you play")} value={hands} onChange={(v: string) => update({ hands: v as Hands })} options={HAND_OPTIONS} />
+              <K.IconButton icon="hourglass" label={settings.wait ? say("Wait for me: on (Shift+W)") : say("Wait for me: off (Shift+W)")} active={practising && settings.wait} disabled={!practising} onClick={() => update({ wait: !settings.wait })} />
+              <K.IconButton icon="loop" label={loop ? say("Stop looping (Shift+L)") : loopA != null ? say("Set loop end B (Shift+L)") : say("Set loop start A (Shift+L)")} active={!!loop || loopA != null} onClick={cycleLoop} />
             </div>
-            <div className="tempo" role="group" aria-label="Tempo">
-              <button className="tempo-step" aria-label="Slower ([)" onClick={() => changeSpeed(speed - 0.05)}>−</button>
-              <button className="kd-tempo" aria-label={`Tempo ${Math.round(speed * 100)} percent, reset to 100`} onClick={() => changeSpeed(1)}>
+            <div className="tempo" role="group" aria-label={say("Tempo")}>
+              <button className="tempo-step" aria-label={say("Slower ([)")} onClick={() => changeSpeed(speed - 0.05)}>−</button>
+              <button className="kd-tempo" aria-label={say("Tempo {percent}, back to {full}", { percent: percent(speed), full: percent(1) })} onClick={() => changeSpeed(1)}>
                 <K.Icon name="metronome" size={16} />
-                <span className="kd-mono">{Math.round(speed * 100)}%</span>
+                <span className="kd-mono">{percent(speed)}</span>
               </button>
-              <button className="tempo-step" aria-label="Faster (])" onClick={() => changeSpeed(speed + 0.05)}>+</button>
+              <button className="tempo-step" aria-label={say("Faster (])")} onClick={() => changeSpeed(speed + 0.05)}>+</button>
             </div>
             {/* A phone has keys for it. */}
-            {isPhone ? null : <label className="volume" title="Volume">
+            {isPhone ? null : <label className="volume" title={say("Volume")}>
               <K.Icon name="volume" size={18} />
               {/* Focus goes back to the song after a drag, so Space and the arrows work again. */}
-              <input type="range" min={0} max={100} value={settings.volume} onChange={(e) => update({ volume: +e.target.value })} onPointerUp={(e) => e.currentTarget.blur()} aria-label="Volume" style={{ "--v": settings.volume + "%" } as React.CSSProperties} />
+              <input type="range" min={0} max={100} value={settings.volume} onChange={(e) => update({ volume: +e.target.value })} onPointerUp={(e) => e.currentTarget.blur()} aria-label={say("Volume")} style={{ "--v": settings.volume + "%" } as React.CSSProperties} />
             </label>}
             <NoteNameOptions settings={settings} update={update} onOpen={isPhone ? setNamesOpen : undefined} />
-            <K.IconButton icon="keys" label={settings.fullKeyboard ? "Fit keyboard to the song" : "Show all 88 keys"} active={settings.fullKeyboard} onClick={() => update({ fullKeyboard: !settings.fullKeyboard })} />
+            <K.IconButton icon="keys" label={settings.fullKeyboard ? say("Fit keyboard to the song") : say("Show all 88 keys")} active={settings.fullKeyboard} onClick={() => update({ fullKeyboard: !settings.fullKeyboard })} />
           </div>
         </div>
         {isPhone ? null : <StatusLine lv={lv} audio={audio} midiDevice={midiDevice} credit={current?.credit ?? null} />}
-        {isPhone ? <button className="bars-tab is-up" aria-label="Hide the bar" onClick={() => showBars(false)}><K.Icon name="chevron-right" size={16} /></button> : null}
+        {isPhone ? <button className="bars-tab is-up" aria-label={say("Hide the bar")} onClick={() => showBars(false)}><K.Icon name="chevron-right" size={16} /></button> : null}
       </footer>
-      {isPhone ? <button className="bars-tab is-down" aria-label="Show the bar" aria-hidden={barsShown} tabIndex={barsShown ? -1 : 0} onClick={() => showBars(true)}><K.Icon name="chevron-right" size={16} /></button> : null}
+      {isPhone ? <button className="bars-tab is-down" aria-label={say("Show the bar")} aria-hidden={barsShown} tabIndex={barsShown ? -1 : 0} onClick={() => showBars(true)}><K.Icon name="chevron-right" size={16} /></button> : null}
     </div>
   );
 }
@@ -716,24 +717,30 @@ const KeyboardStage = memo(function KeyboardStage({ active, counter, notes, ends
 
   return (
     <div className="keys" onPointerDown={onPointer} onPointerMove={onPointer} onPointerUp={onPointer} onPointerCancel={onPointer}>
-      <Keyboard low={from} high={to} pressed={pressed} hints={hints} height={height} effect={effect} intensity={intensity} labels={labels ? "none" : "c"} label="Piano keyboard" />
+      <Keyboard low={from} high={to} pressed={pressed} hints={hints} height={height} effect={effect} intensity={intensity} labels={labels ? "none" : "c"} label={say("Piano keyboard")} />
       {labels ? <KeyNames map={keyMap} from={from} to={to} height={height} scale={scale} names={names} pressed={pressed} /> : null}
     </div>
   );
 });
 
+const HUD = {
+  accuracy: say("Accuracy"), streak: say("Streak||notes in a row"), score: say("Score||points"),
+  judgement: { Perfect: say("Perfect||judgement"), Good: say("Good||judgement"), Miss: say("Miss||judgement") },
+  percent: (n: number) => percent(n / 100, 1), number,
+};
+
 function PracticeHud({ score }: { score: Live<Score> }) {
   const s = useLive(score);
   const acc = accuracyOf(s);
   const judgement = s.last === "perfect" ? "Perfect" : s.last === "good" ? "Good" : "Miss";
-  return <K.ScoreHUD accuracy={acc != null ? acc * 100 : 100} streak={s.streak} score={s.perfect * 100 + s.good * 60} judgement={s.count > 0 ? judgement : undefined} judgeKey={s.count} />;
+  return <K.ScoreHUD accuracy={acc != null ? acc * 100 : 100} streak={s.streak} score={s.perfect * 100 + s.good * 60} judgement={s.count > 0 ? judgement : undefined} judgeKey={s.count} words={HUD} />;
 }
 
 function WaitingBanner({ waiting, bottom }: { waiting: Live<boolean>; bottom: number }) {
   if (!useLive(waiting)) return null;
   return (
     <div className="waiting" style={{ bottom }}>
-      <span className="waiting-dot" /> Waiting for you · play the marked keys
+      <span className="waiting-dot" /> {say("Waiting for you · play the marked keys")}
     </div>
   );
 }
@@ -743,8 +750,10 @@ function PracticeHint({ score, bottom, midiDevice, wait }: { score: Live<Score>;
   if (useLive(score).count > 0) return null;
   return (
     <div className="practice-hint" style={{ bottom }}>
-      {midiDevice ? `Playing on ${midiDevice}.` : isPhone ? "No MIDI keyboard found: tap the keys." : "No MIDI keyboard found: use the mouse or keys A–K."} {isPhone ? "Press play" : "Press Space"} to start
-      {wait ? ": the song waits for each chord." : "."}
+      {midiDevice ? say("Playing on {keyboard}.", { keyboard: midiDevice }) : isPhone ? say("No MIDI keyboard found: tap the keys.") : say("No MIDI keyboard found: use the mouse or keys A–K.")}{" "}
+      {isPhone
+        ? wait ? say("Press play to start: the song waits for each chord.") : say("Press play to start.")
+        : wait ? say("Press Space to start: the song waits for each chord.") : say("Press Space to start.")}
     </div>
   );
 }
@@ -757,14 +766,14 @@ function StatusLine({ lv, audio, midiDevice, credit }: { lv: PlayerLive; audio: 
       {audio?.available ? (
         <>
           <span>{audio.device}</span>
-          <span>{(audio.sampleRate / 1000).toFixed(1)} kHz</span>
-          {latencyMs != null ? <span className={latencyMs < 12 ? "kd-good" : latencyMs > 25 ? "warn" : ""}>{latencyMs.toFixed(1)} ms buffer</span> : null}
-          <span>{voices} voices</span>
-          <span className={midiDevice ? "kd-good" : ""}>{midiDevice ? `MIDI: ${midiDevice}` : "No MIDI keyboard"}</span>
+          <span>{say("{n} kHz", { n: decimal(audio.sampleRate / 1000) })}</span>
+          {latencyMs != null ? <span className={latencyMs < 12 ? "kd-good" : latencyMs > 25 ? "warn" : ""}>{say("{ms} ms buffer", { ms: decimal(latencyMs) })}</span> : null}
+          <span>{tn("{n} voices", voices, { one: "{n} voice" })}</span>
+          <span className={midiDevice ? "kd-good" : ""}>{midiDevice ? `MIDI: ${midiDevice}` : say("No MIDI keyboard")}</span>
           {credit ? <span className="credit">{credit}</span> : null}
         </>
       ) : (
-        <span className="warn">Audio output unavailable{audio?.error ? `: ${audio.error}` : ""}</span>
+        <span className="warn">{audio?.error ? say("Audio output unavailable: {error}", { error: td(audio.error) }) : say("Audio output unavailable")}</span>
       )}
     </div>
   );
@@ -809,7 +818,7 @@ function Seek({ active, duration, getNow, hardest, loop, loopA, scrub }: {
         if (Math.floor(t) !== sec && box.current) {
           sec = Math.floor(t);
           box.current.setAttribute("aria-valuenow", String(Math.round(t)));
-          box.current.setAttribute("aria-valuetext", `${fmtTime(t)} of ${fmtTime(duration)}`);
+          box.current.setAttribute("aria-valuetext", say("{at} of {length}", { at: fmtTime(t), length: fmtTime(duration) }));
         }
       }
       if (active) raf = requestAnimationFrame(tick);
@@ -834,7 +843,7 @@ function Seek({ active, duration, getNow, hardest, loop, loopA, scrub }: {
       className={"kd-seek" + (dragging ? " is-dragging" : "")}
       role="slider"
       tabIndex={0}
-      aria-label="Position"
+      aria-label={say("Position||in the song")}
       aria-valuemin={0}
       aria-valuemax={Math.round(duration)}
       onPointerDown={(e) => {
@@ -856,7 +865,7 @@ function Seek({ active, duration, getNow, hardest, loop, loopA, scrub }: {
       onPointerCancel={end}
     >
       <div className="kd-seek-track">
-        {hardest != null ? <span className="seek-hard" style={{ left: hardest + "%", width: Math.max(0.8, p(4)) + "%" }} title="Hardest passage (Shift+H)" /> : null}
+        {hardest != null ? <span className="seek-hard" style={{ left: hardest + "%", width: Math.max(0.8, p(4)) + "%" }} title={say("Hardest passage (Shift+H)")} /> : null}
         {loop ? <span className="seek-loop" style={{ left: p(loop[0]) + "%", width: p(loop[1] - loop[0]) + "%" }}><b>A</b><b>B</b></span> : null}
         {loopA != null ? <span className="seek-a" style={{ left: p(loopA) + "%" }}><b>A</b></span> : null}
         <span className="kd-seek-fill" ref={fill} />

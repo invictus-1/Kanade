@@ -1,6 +1,7 @@
 //! What a phone does its own way: the window's place and the title bar don't exist there, updates are in
 //! Updater.kt, and the piano comes out of the app on the first start (Files.kt).
 
+use crate::words::tr;
 use std::path::Path;
 use std::time::Duration;
 
@@ -12,11 +13,11 @@ pub async fn piano_there(files: &Path) -> Result<(), String> {
             return Ok(());
         }
         if full.is_file() {
-            return Err("There isn't enough room on this phone for the piano. Free about 150 MB, then open Kanade again.".into());
+            return Err(tr("There isn't enough room on this phone for the piano. Free about 150 MB, then open Kanade again."));
         }
         let _ = tauri::async_runtime::spawn_blocking(|| std::thread::sleep(Duration::from_millis(100))).await;
     }
-    Err("The piano didn't come out of the app. Open Kanade again.".into())
+    Err(tr("The piano didn't come out of the app. Open Kanade again."))
 }
 
 /// The same commands as on Windows, so the page can ask without knowing where it runs.

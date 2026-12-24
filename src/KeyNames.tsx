@@ -22,7 +22,7 @@ interface Props {
 /** Rough width of a name in ems (bold sans), so longer names like "Sol♯" can be set smaller than "C". */
 function ems(text: string) {
   let w = 0;
-  for (const ch of text) w += /[A-Z]/.test(ch) ? 0.68 : /[0-9]/.test(ch) ? 0.58 : ch === "♯" || ch === "♭" ? 0.6 : 0.56;
+  for (const ch of text) w += /[A-ZА-Я]/.test(ch) ? 0.68 : ch >= "\u3000" ? 1 : /[0-9]/.test(ch) ? 0.58 : ch === "♯" || ch === "♭" ? 0.6 : 0.56;
   return w;
 }
 

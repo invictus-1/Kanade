@@ -1,6 +1,7 @@
 // Settings and history kept in localStorage under "kanade.*".
 import { bridge, isPhone } from "./phone";
 import { useCallback, useState } from "react";
+import { LANGUAGES, t, type Lang } from "./words";
 
 /** Checks a stored value: returns it (or a tidied copy) if it has the right shape, else undefined. */
 export type Check<T> = (v: unknown) => T | undefined;
@@ -88,6 +89,8 @@ export interface Settings {
   nameStyle: NameStyle;
   /** How the black keys are spelt. */
   accidentals: Accidentals;
+  /** "system" is the language of Windows, or of the phone. */
+  language: "system" | Lang;
 }
 
 export type Hands = "none" | "left" | "right" | "both";
@@ -95,7 +98,7 @@ export type Hands = "none" | "left" | "right" | "both";
 export const DEFAULTS: Settings = {
   theme: "noir", piano: "accurate-salamander", volume: 80, folders: [], effects: true, effect: "bloom", intensity: "normal",
   labels: true, fullKeyboard: true, leadIn: 2, silentCount: false, window: 3.2, hands: "none", wait: true, checkUpdates: true, noteSize: 100,
-  nameStyle: "letters", accidentals: "mixed",
+  nameStyle: "letters", accidentals: "mixed", language: "system",
 };
 
 /** A phone's keyboard is small: there the keys fit the song unless asked for all 88. */
@@ -126,6 +129,7 @@ const SETTING_CHECKS: { [K in keyof Settings]: (v: unknown) => Settings[K] | und
   noteSize: num(70, 200),
   nameStyle: oneOf<NameStyle>("letters", "solfege"),
   accidentals: oneOf<Accidentals>("mixed", "sharps", "flats"),
+  language: oneOf<Settings["language"]>("system", ...LANGUAGES.map((l) => l.id)),
 };
 
 export function loadSettings(): Settings {
@@ -163,14 +167,14 @@ export const checkRecents: Check<Recent[]> = (v) =>
   Array.isArray(v) ? v.filter((r): r is Recent => isObject(r) && typeof r.path === "string" && typeof r.at === "number") : undefined;
 
 export const THEMES = [
-  { id: "noir", name: "Noir", description: "Black and gold" },
-  { id: "ivory", name: "Ivory", description: "White and gold" },
-  { id: "amethyst", name: "Amethyst", description: "White, gold and purple" },
-  { id: "velvet", name: "Velvet", description: "Deep plum and brass" },
-  { id: "rosewood", name: "Rosewood", description: "Warm wood and cream" },
+  { id: "noir", name: "Noir", description: t("Black and gold") },
+  { id: "ivory", name: "Ivory", description: t("White and gold") },
+  { id: "amethyst", name: "Amethyst", description: t("White, gold and purple") },
+  { id: "velvet", name: "Velvet", description: t("Deep plum and brass") },
+  { id: "rosewood", name: "Rosewood", description: t("Warm wood and cream") },
 ] as const;
 
-export const LEVELS = ["", "Beginner", "Easy", "Intermediate", "Advanced", "Virtuoso"] as const;
+export const LEVELS = ["", t("Beginner||level"), t("Easy||level"), t("Intermediate||level"), t("Advanced||level"), t("Virtuoso||level")];
 
 /** What the player has done with one song. */
 export interface SongProgress {
@@ -208,7 +212,7 @@ export const checkProgress: Check<ProgressMap> = (v) => {
 
 export function fmtDuration(seconds: number) {
   const m = Math.round(seconds / 60);
-  if (m < 1) return "under a minute";
-  if (m < 60) return `${m} min`;
-  return `${Math.floor(m / 60)} h ${m % 60} min`;
+  if (m < 1) return t("under a minute");
+  if (m < 60) return t("{m} min", { m });
+  return t("{h} h {m} min", { h: Math.floor(m / 60), m: m % 60 });
 }

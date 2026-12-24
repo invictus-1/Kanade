@@ -1,0 +1,31 @@
+/* What a language needs of its own: typefaces for signs the built-in ones don't have, and the language choice.
+   The app and its setup both load this after their own styles. */
+:lang(zh) {
+  --font-display: "Cormorant Garamond", "Segoe UI Variable Text", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-sans: Manrope, "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-mono: "JetBrains Mono", "Microsoft YaHei UI", "Noto Sans CJK SC", monospace;
+}
+:lang(ja) {
+  --font-display: "Cormorant Garamond", "Segoe UI Variable Text", "Yu Gothic UI", "Yu Gothic", "Noto Sans CJK JP", sans-serif;
+  --font-sans: Manrope, "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Yu Gothic", "Noto Sans CJK JP", sans-serif;
+  --font-mono: "JetBrains Mono", "Yu Gothic UI", "Noto Sans CJK JP", monospace;
+}
+:lang(ko) {
+  --font-display: "Cormorant Garamond", "Segoe UI Variable Text", "Malgun Gothic", "Noto Sans CJK KR", sans-serif;
+  --font-sans: Manrope, "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", "Noto Sans CJK KR", sans-serif;
+  --font-mono: "JetBrains Mono", "Malgun Gothic", "Noto Sans CJK KR", monospace;
+}
+/* These scripts have no slanted letters, and Korean breaks lines between words. */
+:is(:lang(zh), :lang(ja), :lang(ko)) .kd-hud-judge { font-style: normal; }
+:lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
+
+.languages { display: flex; flex-wrap: wrap; gap: var(--space-2); max-width: 640px; }
+.language { height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--radius-pill); background: transparent; color: var(--ink-muted); font: 600 13px/18px var(--font-sans); white-space: nowrap; cursor: pointer; transition: border-color var(--dur-quick), color var(--dur-quick); }
+.language:hover { border-color: var(--line-strong); color: var(--ink); }
+.language.is-on { border-color: var(--gold); color: var(--gold-ink); box-shadow: 0 0 0 1px var(--gold); }
+.language:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Room for longer words. */
+.detail-actions .kd-btn { padding: 0 var(--space-3); }
+.shortcuts dt { white-space: nowrap; }
+.actions .kd-btn { flex: none; }

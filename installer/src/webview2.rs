@@ -2,6 +2,7 @@
 //! without it nothing would open. This gets it from Microsoft first. The same file is in every
 //! 生活 Suite setup that is built with Tauri.
 
+use crate::words::tr;
 use std::ffi::c_void;
 use std::path::Path;
 use std::process::Command;
@@ -56,7 +57,7 @@ fn fetch_and_run(quiet: bool) -> bool {
 
 /// What someone reads who chose "Run as administrator".
 pub fn normal_start(title: &str) {
-    let text = wide("Close this window and open Kanade's setup normally, without Run as administrator. This also applies to Kanade and to removing it.");
+    let text = wide(&tr("Close this window and open Kanade's setup normally, without Run as administrator. This also applies to Kanade and to removing it."));
     unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), wide(title).as_ptr(), 0x40) };
 }
 
@@ -71,13 +72,13 @@ pub fn ensure(title: &str, quiet: bool) -> bool {
     }
     let say = |text: &str, kind: u32| unsafe { MessageBoxW(std::ptr::null_mut(), wide(text).as_ptr(), wide(title).as_ptr(), kind) };
     // OK and Cancel, with the information icon
-    if say("This PC is missing Microsoft WebView2, which draws the window.\n\nGet it from Microsoft now? It is free and takes about a minute.", 0x41) != 1 {
+    if say(&tr("This PC is missing Microsoft WebView2, which draws the window.\n\nGet it from Microsoft now? It is free and takes about a minute."), 0x41) != 1 {
         return false;
     }
     if fetch_and_run(false) {
         return true;
     }
-    say("WebView2 couldn't be installed. Check your internet connection, then run this setup again.", 0x30);
+    say(&tr("WebView2 couldn't be installed. Check your internet connection, then run this setup again."), 0x30);
     false
 }
 

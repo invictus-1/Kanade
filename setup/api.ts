@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
+import { decimal, t } from "../src/words";
 
 export interface SetupInfo {
   mode: "install" | "uninstall";
@@ -143,8 +144,8 @@ const preview: Api = {
 export const api: Api = inTauri ? real : preview;
 
 export function fmtBytes(n: number) {
-  if (n >= 1e9) return `${(n / 1e9).toFixed(n >= 10e9 ? 0 : 2)} GB`;
-  if (n >= 1e6) return `${Math.round(n / 1e6)} MB`;
-  if (n >= 1e3) return `${Math.round(n / 1e3)} KB`;
-  return `${n} B`;
+  if (n >= 1e9) return t("{n} GB", { n: decimal(n / 1e9, n >= 10e9 ? 0 : 2) });
+  if (n >= 1e6) return t("{n} MB", { n: Math.round(n / 1e6) });
+  if (n >= 1e3) return t("{n} KB", { n: Math.round(n / 1e3) });
+  return t("{n} B||bytes", { n });
 }

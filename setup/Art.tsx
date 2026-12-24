@@ -253,7 +253,7 @@ export default function Art({ tempo, direction, sweep, chord, quiet, burst = 0, 
     <aside className="art" data-tauri-drag-region>
       <canvas ref={canvas} className="art-notes" aria-hidden />
       <div className="art-head" data-tauri-drag-region>{children}</div>
-      <div className="art-keys">
+      <div className="art-keys" aria-hidden>
         <K.Keyboard from={LOW} to={HIGH} pressed={pressed} hints={hints} height={92} labels="none" effect="bloom" intensity="vivid" label="Decorative keyboard" />
       </div>
     </aside>

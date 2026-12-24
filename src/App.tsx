@@ -12,6 +12,8 @@ import { bridge, isPhone, onPhone } from "./phone";
 import { cameBack, oneWaiting, wantsFolders } from "./quiet";
 import { CHECK_EVERY, NOTICE_EVERY, waitingUpdate } from "./updates";
 import { NO_RUN, type Run } from "./run";
+import { reopen } from "./speak";
+import { decimal, t as say, td, tn } from "./words";
 
 export type Screen = "home" | "library" | "settings" | "player";
 /** Deeper screens slide in from the right; going back reverses it. */
@@ -40,10 +42,12 @@ export default function App() {
   }), []);
 
   // ---------- navigation ----------
-  const [history, setHistory] = useState<Screen[]>(["home"]);
+  // Another language loads the page again: back to where it was picked.
+  const [reopened] = useState(reopen);
+  const [history, setHistory] = useState<Screen[]>(reopened ? ["home", "settings"] : ["home"]);
   const [leaving, setLeaving] = useState<{ screen: Screen; key: number; dir: "fwd" | "back" } | null>(null);
   const [dir, setDir] = useState<"fwd" | "back">("fwd");
-  const [settingsSection, setSettingsSection] = useState<Section>("library");
+  const [settingsSection, setSettingsSection] = useState<Section>(reopened ? "appearance" : "library");
   const screenKey = useRef(0);
   const screen = history[history.length - 1];
   const leaveTimer = useRef<number>();
@@ -114,7 +118,7 @@ export default function App() {
     const u = updateInfo;
     const t = setTimeout(() => {
       store("updateNoticeAt", Date.now());
-      toast({ tone: "info", title: `Kanade ${u.latest} is ready`, message: `You have ${__APP_VERSION__}. Updating keeps your pianos, songs and progress.`, action: "See what's new", onAction: () => openSettingsRef.current("updates") }, 20000);
+      toast({ tone: "info", title: say("Kanade {version} is ready", { version: u.latest }), message: say("You have {version}. Updating keeps your pianos, songs and progress.", { version: __APP_VERSION__ }), action: say("See what's new"), onAction: () => openSettingsRef.current("updates") }, 20000);
     }, 2500);
     return () => clearTimeout(t);
   }, [updateInfo, screen, toast]);
@@ -174,9 +178,9 @@ export default function App() {
       if (!r) return; // another piano was picked meanwhile
       setReadyPiano(r.id);
       const name = instruments.find((i) => i.id === id)?.name ?? id;
-      if (!isPhone) toast({ tone: "good", title: `${name} is ready`, message: `${r.regions.toLocaleString("en-US")} sample zones loaded in ${r.seconds.toFixed(1)} s.` }, 3000);
+      if (!isPhone) toast({ tone: "good", title: say("{piano} is ready", { piano: name }), message: tn("{n} sample zones loaded in {seconds} s.", r.regions, { one: "{n} sample zone loaded in {seconds} s.", seconds: decimal(r.seconds) }) }, 3000);
     } catch (e) {
-      toast({ tone: "miss", title: "Couldn't load that piano", message: String(e) }, 8000);
+      toast({ tone: "miss", title: say("Couldn't load that piano"), message: td(String(e)) }, 8000);
     } finally {
       setLoadingPiano((cur) => (cur === id ? null : cur));
     }
@@ -186,7 +190,7 @@ export default function App() {
     if (!instruments.length || readyPiano || loadingPiano) return;
     const pick = instruments.find((i) => i.id === settings.piano && i.available) ?? instruments.find((i) => i.available);
     if (pick) loadPiano(pick.id);
-    else toast({ tone: "warn", title: "No pianos found", message: isPhone ? "Install Kanade again." : "Put the instrument folders in Kanade's instruments folder." }, 10000);
+    else toast({ tone: "warn", title: say("No pianos found"), message: isPhone ? say("Install Kanade again.") : say("Put the instrument folders in Kanade's instruments folder.") }, 10000);
   }, [instruments]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -216,19 +220,19 @@ export default function App() {
       libraryRef.current = lib;
       setLibrary(lib);
       if (!isPhone && cameBack(before?.roots, lib.roots)) engine.watchFolders(settings.folders).catch(() => {});
-      if (force) toast({ tone: "good", title: "Library refreshed", message: `${lib.songs.length.toLocaleString("en-US")} songs, read in ${(lib.milliseconds / 1000).toFixed(1)} s.` }, 3000);
+      if (force) toast({ tone: "good", title: say("Library refreshed"), message: tn("{n} songs, read in {seconds} s.", lib.songs.length, { one: "{n} song, read in {seconds} s.", seconds: decimal(lib.milliseconds / 1000) }) }, 3000);
       else if (quiet && before) {
         // A watched folder changed: say what arrived or left.
         const old = new Set(before.songs.map((x) => x.path));
         const now = new Set(lib.songs.map((x) => x.path));
         const added = lib.songs.filter((x) => !old.has(x.path));
         const gone = before.songs.filter((x) => !now.has(x.path)).length;
-        if (added.length === 1) toast({ tone: "good", title: "New song in your library", message: added[0].title }, 4000);
-        else if (added.length > 1) toast({ tone: "good", title: `${added.length} new songs in your library` }, 4000);
-        else if (gone) toast({ tone: "info", title: gone === 1 ? "A song left your library" : `${gone} songs left your library` }, 3000);
+        if (added.length === 1) toast({ tone: "good", title: say("New song in your library"), message: added[0].title }, 4000);
+        else if (added.length > 1) toast({ tone: "good", title: tn("{n} new songs in your library", added.length, { one: "New song in your library" }) }, 4000);
+        else if (gone) toast({ tone: "info", title: tn("{n} songs left your library", gone, { one: "A song left your library" }) }, 3000);
       }
     } catch (e) {
-      if (seq === scanSeq.current) toast({ tone: "miss", title: "Couldn't read the library", message: String(e) }, 8000);
+      if (seq === scanSeq.current) toast({ tone: "miss", title: say("Couldn't read the library"), message: td(String(e)) }, 8000);
     } finally {
       if (seq === scanSeq.current) setScanning(false);
     }
@@ -264,8 +268,8 @@ export default function App() {
     if (choice) engine.setMidiInput(choice.preferred, choice.enabled).then(setMidi).catch(() => {});
     return engine.on<MidiDevices>("midi-devices", (d) => {
       setMidi((old) => {
-        if (d.connected && d.connected !== old?.connected) toast({ tone: "good", title: "MIDI keyboard connected", message: d.connected }, 3500);
-        else if (!d.connected && old?.connected) toast({ tone: "info", title: "MIDI keyboard disconnected", message: old.connected }, 3500);
+        if (d.connected && d.connected !== old?.connected) toast({ tone: "good", title: say("MIDI keyboard connected"), message: d.connected }, 3500);
+        else if (!d.connected && old?.connected) toast({ tone: "info", title: say("MIDI keyboard disconnected"), message: old.connected }, 3500);
         return d;
       });
     });
@@ -319,7 +323,7 @@ export default function App() {
       setRecents((r) => [{ path, at: Date.now() }, ...r.filter((x) => x.path !== path)].slice(0, 30));
       go("player");
     } catch (e) {
-      toast({ tone: "miss", title: "Couldn't open that file", message: String(e) }, 8000);
+      toast({ tone: "miss", title: say("Couldn't open that file"), message: td(String(e)) }, 8000);
     }
   }, [go, settings.leadIn, setRecents, toast, updateProgress]);
 
@@ -333,7 +337,7 @@ export default function App() {
       run.current = NO_RUN; // the library uses the same score
       go("player");
     } catch (e) {
-      toast({ tone: "miss", title: "Couldn't open that file", message: String(e) }, 8000);
+      toast({ tone: "miss", title: say("Couldn't open that file"), message: td(String(e)) }, 8000);
     }
   }, [song, startAt, go, toast]);
 
@@ -354,7 +358,7 @@ export default function App() {
           return next;
         });
       }
-      if (s.crashed) toast({ tone: "info", title: "Kanade didn't close properly last time", message: "What Kanade knows about it is in Settings.", action: "Show me", onAction: () => openSettingsRef.current("problems") }, 12000);
+      if (s.crashed) toast({ tone: "info", title: say("Kanade didn't close properly last time"), message: say("What Kanade knows about it is in Settings."), action: say("Show me"), onAction: () => openSettingsRef.current("problems") }, 12000);
       const opened = s.open ?? bridge?.openedWith();
       if (opened) void openRef.current(opened);
       else if (s.settings) openSettingsRef.current();
@@ -383,15 +387,15 @@ export default function App() {
     const off = [
       onPhone("quiet", quiet),
       onPhone("open", ({ path }) => void scanRef.current(false, true).then(() => openRef.current(path))),
-      onPhone("copying", () => toast({ tone: "info", title: "Adding songs…" }, 2500)),
-      onPhone("nopicker", () => toast({ tone: "warn", title: "This phone has no app for picking files" }, 6000)),
+      onPhone("copying", () => toast({ tone: "info", title: say("Adding songs…") }, 2500)),
+      onPhone("nopicker", () => toast({ tone: "warn", title: say("This phone has no app for picking files") }, 6000)),
       onPhone("added", ({ added, had, not, unread, full }) => {
         void scanRef.current(false, true);
-        if (full) toast({ tone: "miss", title: "The phone is full", message: `${added} ${added === 1 ? "song was" : "songs were"} added before it ran out of room.` }, 9000);
-        else if (unread) toast({ tone: "warn", title: unread === 1 ? "One song couldn't be opened" : `${unread} songs couldn't be opened`, message: "The app they are in didn't hand them over." }, 6000);
-        else if (not) toast({ tone: "warn", title: not === 1 ? "One file isn't a MIDI file" : `${not} files aren't MIDI files`, message: "Those were left out." }, 6000);
-        else if (had && !added) toast({ tone: "info", title: had === 1 ? "That song is already here" : "Those songs are already here" }, 4000);
-        else if (!added) toast({ tone: "info", title: "No MIDI files in there" }, 4000);
+        if (full) toast({ tone: "miss", title: say("The phone is full"), message: tn("{n} songs were added before it ran out of room.", added, { one: "{n} song was added before it ran out of room." }) }, 9000);
+        else if (unread) toast({ tone: "warn", title: tn("{n} songs couldn't be opened", unread, { one: "One song couldn't be opened" }), message: say("The app they are in didn't hand them over.") }, 6000);
+        else if (not) toast({ tone: "warn", title: tn("{n} files aren't MIDI files", not, { one: "One file isn't a MIDI file" }), message: say("Those were left out.") }, 6000);
+        else if (had && !added) toast({ tone: "info", title: tn("Those songs are already here", had, { one: "That song is already here" }) }, 4000);
+        else if (!added) toast({ tone: "info", title: say("No MIDI files in there") }, 4000);
       }),
     ];
     return () => {
@@ -401,7 +405,7 @@ export default function App() {
     };
   }, [toast]);
   const removeFromPhone = useCallback((path: string) => {
-    if (!bridge?.remove(path)) toast({ tone: "miss", title: "That couldn't be removed" }, 5000);
+    if (!bridge?.remove(path)) toast({ tone: "miss", title: say("That couldn't be removed") }, 5000);
     // The menu doesn't offer to go on with a song that is gone.
     else if (songPath.current && (songPath.current === path || songPath.current.startsWith(path + "/"))) {
       songPath.current = null;
@@ -425,7 +429,7 @@ export default function App() {
         setDragging(false);
         const mid = p.paths.find((x) => /\.(mid|midi|kar)$/i.test(x));
         if (mid) void openRef.current(mid);
-        else toast({ tone: "warn", title: "That isn't a MIDI file", message: "Drop a .mid or .midi file." });
+        else toast({ tone: "warn", title: say("That isn't a MIDI file"), message: say("Drop a .mid or .midi file.") });
       }
     });
     return () => {
@@ -499,12 +503,12 @@ export default function App() {
         {render(screen, true)}
       </div>
 
-      {dragging ? <div className="dropzone"><K.Icon name="import" size={32} /><span>Drop to play</span></div> : null}
+      {dragging ? <div className="dropzone"><K.Icon name="import" size={32} /><span>{say("Drop to play")}</span></div> : null}
 
       <div className="toasts" aria-live="polite">
         {toasts.map((t) => (
           <div key={t.id} className="toast-in">
-            <K.Toast tone={t.tone} title={t.title} message={t.message} action={t.action} onAction={t.onAction && (() => { t.onAction!(); setToasts((l) => l.filter((x) => x.id !== t.id)); })} onClose={() => setToasts((l) => l.filter((x) => x.id !== t.id))} />
+            <K.Toast tone={t.tone} title={t.title} message={t.message} action={t.action} onAction={t.onAction && (() => { t.onAction!(); setToasts((l) => l.filter((x) => x.id !== t.id)); })} closeLabel={say("Dismiss")} onClose={() => setToasts((l) => l.filter((x) => x.id !== t.id))} />
           </div>
         ))}
       </div>

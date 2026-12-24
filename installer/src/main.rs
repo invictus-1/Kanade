@@ -13,6 +13,9 @@ mod download;
 mod payload;
 mod system;
 mod webview2;
+/// The same as Kanade's own.
+#[path = "../../src-tauri/src/words.rs"]
+mod words;
 
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -21,6 +24,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
+use words::{put, tr};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
 pub const APP_EXE: &str = "kanade.exe";
@@ -433,40 +437,46 @@ fn size_of(dir: &Path, files: &[String]) -> Option<u64> {
     files.iter().try_fold(0u64, |sum, f| Some(sum + fs::metadata(payload::inside(dir, f)?).ok().filter(|m| m.is_file())?.len()))
 }
 
+/// Gigabytes, as the language of now writes them.
+fn tenths(bytes: u64) -> String {
+    let n = format!("{:.1}", bytes as f64 / 1e9);
+    if matches!(words::lang(), words::Lang::De | words::Lang::Es | words::Lang::Ru) { n.replace('.', ",") } else { n }
+}
+
 /// Fails if Kanade is running from `dir`: Windows locks a running exe against writing.
 fn check_not_running(dir: &Path) -> Result<(), String> {
     let exe = dir.join(APP_EXE);
     if exe.is_file() && fs::OpenOptions::new().write(true).open(&exe).is_err() {
-        return Err("Kanade is open. Close it, then try again.".into());
+        return Err(tr("Kanade is open. Close it, then try again."));
     }
     Ok(())
 }
 
 fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<(), String> {
-    let payload = setup.payload.as_ref().ok_or("This copy of Kanade Setup has nothing to install.")?;
+    let payload = setup.payload.as_ref().ok_or_else(|| tr("This copy of Kanade Setup has nothing to install."))?;
     let dir = PathBuf::from(opts.dir.trim());
     if !dir.is_absolute() {
-        return Err("Choose a full folder path, such as C:\\Kanade.".into());
+        return Err(tr("Choose a full folder path, such as C:\\Kanade."));
     }
-    fs::create_dir_all(&dir).map_err(|e| format!("Couldn't create {}: {e}", dir.display()))?;
+    fs::create_dir_all(&dir).map_err(|e| put("Couldn't create {folder}: {e}", &[("folder", &dir.display()), ("e", &e)]))?;
     if blocked_component(&dir, &dir.join(MANIFEST)).is_some() {
-        return Err("Choose an install folder without links.".into());
+        return Err(tr("Choose an install folder without links."));
     }
     let local = payload.total();
     // Progress counts bytes copied plus bytes downloaded.
     let total = local + payload.download();
-    let old = record(&dir).map_err(|e| format!("Couldn't read Kanade's install record: {e}"))?;
+    let old = record(&dir).map_err(|e| put("Couldn't read Kanade's install record: {e}", &[("e", &e)]))?;
     if old.as_ref().is_some_and(|m| first_link(&dir, m).is_some()) || payload.items.iter().any(|item| {
         payload::inside(&dir, &item.path).is_none_or(|p| blocked_component(&dir, &p).is_some())
     }) {
-        return Err("The install folder contains a link or an unsafe file name. Nothing was replaced.".into());
+        return Err(tr("The install folder contains a link or an unsafe file name. Nothing was replaced."));
     }
     // An update keeps the pianos that haven't changed, so they need no room either.
     let kept = kept_packs(&dir, old.as_ref(), payload);
     let (needed, _) = still_needed(payload, &kept);
     if let Some(free) = system::free_space(&dir) {
         if free < needed + (64 << 20) {
-            return Err(format!("There isn't enough space: Kanade needs {:.1} GB and the drive has {:.1} GB free.", needed as f64 / 1e9, free as f64 / 1e9));
+            return Err(put("There isn't enough space: Kanade needs {needed} GB and the drive has {free} GB free.", &[("needed", &tenths(needed)), ("free", &tenths(free))]));
         }
     }
     // An update started from Kanade waits for it to finish closing.
@@ -481,7 +491,7 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
     let targets: Vec<PathBuf> = payload
         .items
         .iter()
-        .map(|i| payload::inside(&dir, &i.path).ok_or_else(|| format!("The installer is damaged ({} has an unsafe name). Download it again.", i.path)))
+        .map(|i| payload::inside(&dir, &i.path).ok_or_else(|| put("The installer is damaged ({file} has an unsafe name). Download it again.", &[("file", &i.path)])))
         .collect::<Result<_, _>>()?;
 
     // Before anything is copied, the install record lists the old files and the new ones,
@@ -502,9 +512,9 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
     let mut buf = vec![0u8; 1 << 20];
     let (mut done, mut last) = (0u64, Instant::now() - Duration::from_secs(1));
     for (item, target) in payload.items.iter().zip(&targets) {
-        if blocked_component(&dir, target).is_some() { return Err("The install folder changed.".into()); }
+        if blocked_component(&dir, target).is_some() { return Err(tr("The install folder changed.")); }
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("Couldn't create {}: {e}", parent.display()))?;
+            fs::create_dir_all(parent).map_err(|e| put("Couldn't create {folder}: {e}", &[("folder", &parent.display()), ("e", &e)]))?;
         }
         replace_file(target, |out| {
             let mut copied = 0u64;
@@ -516,11 +526,11 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
                 Origin::File(p) => Box::new(File::open(p).map_err(|e| e.to_string())?),
             };
             loop {
-                let n = src.read(&mut buf).map_err(|e| format!("Couldn't read the installer: {e}"))?;
+                let n = src.read(&mut buf).map_err(|e| put("Couldn't read the installer: {e}", &[("e", &e)]))?;
                 if n == 0 {
                     break;
                 }
-                out.write_all(&buf[..n]).map_err(|e| format!("Couldn't write {}: {e}", target.display()))?;
+                out.write_all(&buf[..n]).map_err(|e| put("Couldn't write {file}: {e}", &[("file", &target.display()), ("e", &e)]))?;
                 copied += n as u64;
                 done += n as u64;
                 if last.elapsed() >= Duration::from_millis(33) {
@@ -529,7 +539,7 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
                 }
             }
             if copied != item.size {
-                return Err(format!("The installer is damaged ({} is incomplete). Download it again.", item.path));
+                return Err(put("The installer is damaged ({file} is incomplete). Download it again.", &[("file", &item.path)]));
             }
             Ok(())
         })?;
@@ -576,7 +586,7 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
     emit(app, "finishing", 0, 3, "Uninstall Kanade.exe");
     let mut program = Vec::new();
     File::open(&me).and_then(|f| f.take(payload.exe_size.unwrap_or(u64::MAX)).read_to_end(&mut program)).map_err(|e| e.to_string())?;
-    replace_file(&dir.join(UNINSTALLER), |out| out.write_all(&program).map_err(|e| format!("Couldn't write the uninstaller: {e}")))?;
+    replace_file(&dir.join(UNINSTALLER), |out| out.write_all(&program).map_err(|e| put("Couldn't write the uninstaller: {e}", &[("e", &e)])))?;
 
     // 3. Shortcuts, registry, first-run settings.
     let paths = app.path();
@@ -587,9 +597,9 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
         // Test runs leave the system alone; the seed goes next to the files for inspection.
         fs::write(dir.join("first-run.test.json"), seed.to_string()).ok();
     } else {
-        emit(app, "finishing", 1, 3, "Shortcuts");
+        emit(app, "finishing", 1, 3, &tr("Shortcuts"));
         for lnk in [&desktop, &start_menu].into_iter().flatten() {
-            system::shortcut(lnk, &dir).map_err(|e| format!("Couldn't create the shortcut {}: {e}", lnk.display()))?;
+            system::shortcut(lnk, &dir).map_err(|e| put("Couldn't create the shortcut {file}: {e}", &[("file", &lnk.display()), ("e", &e)]))?;
         }
         // Remove shortcuts the user turned off since the last install.
         if let Some(old) = &old {
@@ -601,8 +611,8 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
                 }
             }
         }
-        emit(app, "finishing", 2, 3, "Registry");
-        system::register(&dir, &payload.version, listed_size(payload, program.len()), opts.associate).map_err(|e| format!("Couldn't register Kanade with Windows: {e}"))?;
+        emit(app, "finishing", 2, 3, &tr("Registry"));
+        system::register(&dir, &payload.version, listed_size(payload, program.len()), opts.associate).map_err(|e| put("Couldn't register Kanade with Windows: {e}", &[("e", &e)]))?;
         let data = local_data(app).join(APP_ID);
         if old.is_none() && fs::create_dir_all(&data).is_ok() {
             let _ = fs::write(data.join("first-run.json"), seed.to_string());
@@ -639,7 +649,7 @@ fn add_files<'a>(files: &mut Vec<String>, new: impl Iterator<Item = &'a String>)
 fn write_manifest(dir: &Path, manifest: &Manifest) -> Result<(), String> {
     replace_file(&dir.join(MANIFEST), |out| {
         out.write_all(&serde_json::to_vec_pretty(manifest).unwrap())
-            .map_err(|e| format!("Couldn't write Kanade's install record: {e}"))
+            .map_err(|e| put("Couldn't write Kanade's install record: {e}", &[("e", &e)]))
     })
 }
 
@@ -650,10 +660,10 @@ fn replace_file(target: &Path, write: impl FnOnce(&mut File) -> Result<(), Strin
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
     name.push(format!(".{}-{stamp}.new", std::process::id()));
     let tmp = PathBuf::from(name);
-    let mut out = File::create_new(&tmp).map_err(|e| format!("Couldn't write {}: {e}", target.display()))?;
+    let mut out = File::create_new(&tmp).map_err(|e| put("Couldn't write {file}: {e}", &[("file", &target.display()), ("e", &e)]))?;
     let written = write(&mut out).and_then(|()| out.sync_all().map_err(|e| e.to_string()));
     drop(out); // Windows won't rename an open file.
-    let done = written.and_then(|()| fs::rename(&tmp, target).map_err(|e| format!("Couldn't write {}: {e}", target.display())));
+    let done = written.and_then(|()| fs::rename(&tmp, target).map_err(|e| put("Couldn't write {file}: {e}", &[("file", &target.display()), ("e", &e)])));
     if done.is_err() {
         let _ = fs::remove_file(&tmp); // a half-written piano or program would stay for good
     }
@@ -766,7 +776,7 @@ fn invalid_record_is_blocked_before_registration() {
 /// Check before changing shortcuts or registration, regardless of elevation.
 fn remove_install(dir: &Path, manifest: &Manifest, _admin: bool, system: impl FnOnce(), mut progress: impl FnMut(u64, u64, &str)) -> Result<(), String> {
     if let Some(link) = first_link(dir, manifest) {
-        return Err(format!("Nothing was removed. Kanade found a link or an unreadable path at {}. Check the install folder and try again.", link.display()));
+        return Err(put("Nothing was removed. Kanade found a link or an unreadable path at {file}. Check the install folder and try again.", &[("file", &link.display())]));
     }
 
     // Only what the installer put there; anything the user added stays. A name that could
@@ -808,8 +818,10 @@ fn remove_install(dir: &Path, manifest: &Manifest, _admin: bool, system: impl Fn
     }
     // Kanade stays in Windows' list with its record and uninstaller, so removing it can be tried again.
     if let Some(file) = left.first() {
-        let others = if left.len() > 1 { format!(" and {} more", left.len() - 1) } else { String::new() };
-        return Err(format!("Not everything could be removed: {}{others} is still there. Another program may be using it. Close it, then try again.", file.display()));
+        return Err(match left.len() - 1 {
+            0 => put("Not everything could be removed: {file} is still there. Another program may be using it. Close it, then try again.", &[("file", &file.display())]),
+            more => put("Not everything could be removed: {file} is still there, and others with it: {more}. Another program may be using them. Close it, then try again.", &[("file", &file.display()), ("more", &more)]),
+        });
     }
     system();
     progress(total, total, "");
@@ -834,28 +846,28 @@ fn removed(file: &Path) -> bool {
 
 /// Gives back what had to stay, for the last page.
 fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<Option<String>, String> {
-    let dir = uninstall_dir().ok_or("Kanade's install folder wasn't found.")?;
+    let dir = uninstall_dir().ok_or_else(|| tr("Kanade's install folder wasn't found."))?;
     if !removal_root(&dir) || !setup.test && (!app.path().local_data_dir().is_ok_and(|d| removal_root(&d.join(APP_ID).join("Problems")))
         || !app.path().data_dir().is_ok_and(|d| removal_root(&d.join(APP_ID)))) {
-        return Err("The program or data folder is linked or unreadable. Nothing was removed.".into());
+        return Err(tr("The program or data folder is linked or unreadable. Nothing was removed."));
     }
     if blocked_component(&dir, &dir.join(MANIFEST)).is_some() || blocked_component(&dir, &dir.join(APP_EXE)).is_some() {
-        return Err("Nothing was removed. Check the link or unreadable path in the install folder.".into());
+        return Err(tr("Nothing was removed. Check the link or unreadable path in the install folder."));
     }
     check_not_running(&dir)?;
-    let manifest = record(&dir).map_err(|e| format!("Couldn't read Kanade's install record: {e}"))?.ok_or("Kanade's install record is missing, so nothing was removed.")?;
+    let manifest = record(&dir).map_err(|e| put("Couldn't read Kanade's install record: {e}", &[("e", &e)]))?.ok_or_else(|| tr("Kanade's install record is missing, so nothing was removed."))?;
     let me = std::env::current_exe().ok();
     let admin = unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() } != 0;
 
     let system = || {
-        emit(app, "finishing", 0, 2, "Shortcuts");
+        emit(app, "finishing", 0, 2, &tr("Shortcuts"));
         if !setup.test {
             for lnk in [&manifest.desktop, &manifest.start_menu].into_iter().flatten() {
                 if is_our_shortcut(app, lnk) {
                     let _ = fs::remove_file(lnk);
                 }
             }
-            emit(app, "finishing", 1, 2, "Registry");
+            emit(app, "finishing", 1, 2, &tr("Registry"));
             system::unregister();
         }
     };
@@ -869,7 +881,7 @@ fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<Opti
         let data = local_data(app).join(APP_ID);
         let _ = fs::remove_dir_all(&data);
         if data.exists() {
-            left.push(format!("Your settings and progress couldn't all be deleted: they are in {}.", data.display()));
+            left.push(put("Your settings and progress couldn't all be deleted: they are in {folder}.", &[("folder", &data.display())]));
         }
         // The remembered window size and place (Kanade's config folder is the roaming one).
         if let Ok(roaming) = app.path().data_dir() {
@@ -881,7 +893,7 @@ fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<Opti
     match &me {
         Some(me) if me.starts_with(&dir) => {
             if !system::can_step_aside(me, &std::env::temp_dir()) {
-                left.push(format!("Only the uninstaller is left in {}. You can delete that folder yourself.", dir.display()));
+                left.push(put("Only the uninstaller is left in {folder}. You can delete that folder yourself.", &[("folder", &dir.display())]));
             }
             files.push(me.clone());
         }
@@ -896,7 +908,7 @@ fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<Opti
 fn start_job(app: AppHandle, job: impl FnOnce(&AppHandle, &Setup) -> Result<Option<String>, String> + Send + 'static) -> Result<(), String> {
     let setup = app.state::<Setup>();
     if setup.busy.swap(true, Ordering::SeqCst) {
-        return Err("Setup is already working.".into());
+        return Err(tr("Setup is already working."));
     }
     std::thread::spawn(move || {
         let setup = app.state::<Setup>();
@@ -1013,15 +1025,16 @@ fn main() {
         use windows_sys::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
         SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
     }
+    words::set(test_switch("LANGUAGE").map_or_else(words::Lang::from_windows, |l| words::Lang::from_tag(&l)));
     let args: Vec<String> = std::env::args().collect();
     let uninstalling = args.iter().any(|a| a.eq_ignore_ascii_case("--uninstall"));
     if let Some(say) = refusal(raised(), &args) {
         if say {
-            webview2::normal_start("Kanade Setup");
+            webview2::normal_start(&tr("Kanade Setup"));
         }
         std::process::exit(1);
     }
-    if !webview2::ensure("Kanade Setup", false) {
+    if !webview2::ensure(&tr("Kanade Setup"), false) {
         std::process::exit(1);
     }
     let setup = Setup {
@@ -1039,7 +1052,7 @@ fn main() {
     system::clear_aside(&std::env::temp_dir());
     // KANADE_SETUP_AUTO (test runs only) clicks through every step by itself.
     let auto = setup_test_auto();
-    let title = if uninstalling { "Uninstall Kanade" } else { "Kanade Setup" };
+    let title = if uninstalling { tr("Uninstall Kanade") } else { tr("Kanade Setup") };
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(setup)
@@ -1047,6 +1060,7 @@ fn main() {
         .setup(move |app| {
             let window = WebviewWindowBuilder::new(app, "setup", WebviewUrl::App(if auto { "index.html?auto=1".into() } else { "index.html".into() }))
                 .title(title)
+                .initialization_script(format!("window.__kanadeLanguage = \"{}\";", words::lang().tag()))
                 .inner_size(900.0, 560.0)
                 .resizable(false)
                 .maximizable(false)

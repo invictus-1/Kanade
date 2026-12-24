@@ -85,7 +85,7 @@ pub fn register(dir: &Path, version: &str, size_kb: u32, associate: bool) -> io:
 /// from whatever the user chose; Windows asks them which to use.
 fn offer(root: &RegKey, exe: &Path, open: &str) -> io::Result<()> {
     let (prog, _) = root.create_subkey(format!(r"Software\Classes\{PROG_ID}"))?;
-    prog.set_value("", &"MIDI file")?;
+    prog.set_value("", &crate::words::tr("MIDI file"))?;
     prog.create_subkey("DefaultIcon")?.0.set_value("", &format!("{},0", exe.display()))?;
     prog.create_subkey(r"shell\open\command")?.0.set_value("", &open)?;
     for ext in EXTENSIONS {
@@ -142,7 +142,7 @@ pub fn shortcut(lnk: &Path, dir: &Path) -> Result<(), String> {
     let mut link = mslnk::ShellLink::new(&exe).map_err(|e| e.to_string())?;
     link.set_working_dir(Some(dir.display().to_string()));
     link.set_icon_location(Some(exe.display().to_string()));
-    link.set_name(Some("Play, practise and listen to MIDI on a concert grand".into()));
+    link.set_name(Some(crate::words::tr("Play, practise and listen to MIDI on a concert grand")));
     if let Some(parent) = lnk.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }

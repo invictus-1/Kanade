@@ -4,6 +4,7 @@ import { preludeNotes, type Library, type SongNote } from "../engine";
 import { endsBefore, Highway, soundingKeys, type Scrub } from "../Highway";
 import { isPhone } from "../phone";
 import { LEVELS, type Recent } from "../store";
+import { decimal, t, tn } from "../words";
 
 interface Props {
   active: boolean;
@@ -25,18 +26,18 @@ interface Item { id: string; label: string; hint: string; run: () => void; dot?:
 
 export function Home({ active, library, folders, recents, lastSong, hasSong, onPlay, onContinue, onSettings, updateReady, onQuit, onOpen }: Props) {
   const count = library?.songs.length ?? 0;
-  const hours = library ? library.songs.reduce((t, s) => t + s.duration, 0) / 3600 : 0;
+  const hours = library ? library.songs.reduce((all, s) => all + s.duration, 0) / 3600 : 0;
   const items: Item[] = [
     {
       id: "play",
-      label: "Play",
-      hint: !folders.length ? "Choose where your MIDI files live" : library ? `${count.toLocaleString("en-US")} ${count === 1 ? "song" : "songs"} · ${hours >= 1 ? hours.toFixed(1) + " hours" : Math.round(hours * 60) + " minutes"} of music` : "Reading your library…",
+      label: t("Play"),
+      hint: !folders.length ? t("Choose where your MIDI files live") : library ? `${tn("{n} songs", count, { one: "{n} song" })} · ${hours >= 1 ? t("{hours} hours of music", { hours: decimal(hours) }) : tn("{n} minutes of music", Math.round(hours * 60), { one: "{n} minute of music" })}` : t("Reading your library…"),
       run: onPlay,
     },
-    ...(lastSong ? [{ id: "continue", label: hasSong ? "Continue" : "Resume", hint: lastSong.title, run: onContinue }] : []),
-    { id: "settings", label: "Settings", hint: updateReady ? `Kanade ${updateReady} is ready to install` : isPhone ? "Songs, sound, themes and effects" : "Folders, pianos, themes and effects", run: onSettings, dot: !!updateReady },
+    ...(lastSong ? [{ id: "continue", label: hasSong ? t("Continue") : t("Resume"), hint: lastSong.title, run: onContinue }] : []),
+    { id: "settings", label: t("Settings"), hint: updateReady ? t("Kanade {version} is ready to install", { version: updateReady }) : isPhone ? t("Songs, sound, themes and effects") : t("Folders, pianos, themes and effects"), run: onSettings, dot: !!updateReady },
     // A phone's apps are left with its Home or Back.
-    ...(isPhone ? [] : [{ id: "quit", label: "Quit", hint: "", run: onQuit }]),
+    ...(isPhone ? [] : [{ id: "quit", label: t("Quit"), hint: "", run: onQuit }]),
   ];
   const [sel, setSel] = useState(0);
 
@@ -64,9 +65,9 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
         <div className="home-brand">
           <span className="home-mark" aria-hidden>奏</span>
           <h1 className="home-name">Kanade</h1>
-          <p className="home-tagline">Your MIDI library, played on a real grand piano.</p>
+          <p className="home-tagline">{t("Your MIDI library, played on a real grand piano.")}</p>
         </div>
-        <nav className="home-menu" aria-label="Main menu">
+        <nav className="home-menu" aria-label={t("Main menu")}>
           {items.map((it, i) => (
             <button
               key={it.id}
@@ -76,14 +77,14 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
               onFocus={() => setSel(i)}
               onClick={it.run}
             >
-              <span className="home-item-label">{it.label}{it.dot ? <span className="upd-dot" role="img" aria-label="Update available" /> : null}</span>
+              <span className="home-item-label">{it.label}{it.dot ? <span className="upd-dot" role="img" aria-label={t("Update available")} /> : null}</span>
               {it.hint ? <span className="home-item-hint">{it.hint}</span> : null}
             </button>
           ))}
         </nav>
         {recentSongs.length ? (
-          <section className="home-recent" aria-label="Recently played">
-            <div className="kd-label">Recently played</div>
+          <section className="home-recent" aria-label={t("Recently played")}>
+            <div className="kd-label">{t("Recently played")}</div>
             <div className="home-recent-row">
               {recentSongs.map((s, i) => (
                 <button key={s.path} className="recent-card" style={{ animationDelay: 420 + i * 60 + "ms" }} onClick={() => onOpen(s.path)}>
@@ -99,9 +100,9 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
         ) : null}
       </div>
       {isPhone ? null : <footer className="home-foot kd-muted">
-        <span><kbd>↑</kbd><kbd>↓</kbd> choose</span>
-        <span><kbd>Enter</kbd> open</span>
-        <span><kbd>Esc</kbd> back</span>
+        <span><kbd>↑</kbd><kbd>↓</kbd> {t("choose||what the arrow keys do")}</span>
+        <span><kbd>{t("Enter||key")}</kbd> {t("open||what Enter does")}</span>
+        <span><kbd>Esc</kbd> {t("back||what Esc does")}</span>
       </footer>}
     </div>
   );

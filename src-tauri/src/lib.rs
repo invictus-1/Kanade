@@ -11,6 +11,9 @@ mod midi_input;
 mod problem_list;
 mod problems;
 mod watch;
+mod words;
+#[cfg(test)]
+mod words_list;
 #[cfg(windows)]
 mod update;
 #[cfg(windows)]
@@ -25,6 +28,7 @@ use phone::{update, window};
 use kanade_engine::{midi, Command, Engine, Hand, Practice, Song};
 use problem_list::Problem;
 use problems::{note, Detail};
+use words::{put, tr};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -90,7 +94,7 @@ struct AppState {
 
 impl AppState {
     fn engine(&self) -> Result<&Arc<Engine>, String> {
-        self.engine.as_ref().ok_or_else(|| self.engine_error.clone().unwrap_or_else(|| "Audio output is not available".into()))
+        self.engine.as_ref().ok_or_else(|| self.engine_error.clone().unwrap_or_else(|| tr("Audio output is not available")))
     }
     fn send(&self, cmd: Command) -> Result<(), String> {
         self.engine()?.send(cmd).map_err(|e| {
@@ -176,8 +180,8 @@ struct LoadDto {
 
 #[tauri::command]
 async fn load_instrument(state: State<'_, AppState>, id: String) -> Result<Option<LoadDto>, String> {
-    let def = INSTRUMENTS.iter().find(|d| d.id == id).ok_or("Unknown piano")?;
-    let dir = state.instruments_dir.clone().ok_or("The instruments folder was not found")?;
+    let def = INSTRUMENTS.iter().find(|d| d.id == id).ok_or_else(|| tr("Unknown piano"))?;
+    let dir = state.instruments_dir.clone().ok_or_else(|| tr("The instruments folder was not found"))?;
     let engine = state.engine()?.clone();
     let path = dir.join(def.sfz);
     #[cfg(not(windows))]
@@ -304,7 +308,7 @@ fn number(e: &anyhow::Error) -> Detail {
 /// Why a song couldn't be opened, for the page (with all it knows) and for the problem log (without).
 fn unreadable(e: anyhow::Error) -> String {
     note(if e.is::<std::io::Error>() { Problem::SongOpen } else { Problem::SongDamaged }, number(&e));
-    format!("Couldn't read that MIDI file: {e}")
+    put("Couldn't read that MIDI file: {reason}", &[("reason", &tr(&e.to_string()))])
 }
 
 #[tauri::command]
@@ -319,7 +323,7 @@ async fn open_song(state: State<'_, AppState>, path: String) -> Result<SongDto, 
     .map_err(unreadable)?;
     if song.notes.is_empty() {
         note(Problem::SongEmpty, Detail::None);
-        return Err("That MIDI file has no notes to play.".into());
+        return Err(tr("That MIDI file has no notes to play."));
     }
     let dto = song_dto(&p, &song, MOST_NOTES);
     state.send(Command::Song(Some(Arc::new(song))))?;
@@ -704,10 +708,24 @@ fn second_instance(app: &tauri::AppHandle, args: Vec<String>, cwd: String) {
     }
 }
 
+/// The page says which language it shows: what this half answers comes in the same one.
+#[tauri::command]
+fn speak(language: &str) {
+    words::set(words::Lang::from_tag(language));
+}
+
 /// The window as tauri.conf.json (or the phone's own file) describes it.
 fn make_window(app: &tauri::App) -> tauri::Result<()> {
     if let Some(main) = app.config().app.windows.iter().find(|w| w.label == "main") {
-        tauri::WebviewWindowBuilder::from_config(app.handle(), main)?.build()?;
+        let window = tauri::WebviewWindowBuilder::from_config(app.handle(), main)?;
+        // Before anything of the page runs. A phone's page knows its language by itself.
+        #[cfg(windows)]
+        let window = {
+            let speaks = words::system(app.config().identifier == "app.kanade.player");
+            words::set(speaks);
+            window.initialization_script(format!("window.__kanadeLanguage = \"{}\";", speaks.tag()))
+        };
+        window.build()?;
     }
     Ok(())
 }
@@ -897,6 +915,7 @@ pub fn run() {
             status,
             audio_info,
             startup,
+            speak,
             problem_log,
             clear_problems,
             record_problems,

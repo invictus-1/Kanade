@@ -1,6 +1,7 @@
 // The phone side of Kanade (src-tauri/gen/android/…/MainActivity.kt): songs, the screen and updates go through
 // Android, which the page reaches as window.KanadePhone. On Windows none of this is there.
 import type { UpdateInfo, UpdateProgress } from "./engine";
+import { t } from "./words";
 
 interface Bridge {
   /** Space the camera and the system's bars take, in pixels: "top,right,bottom,left". */
@@ -79,19 +80,19 @@ if (bridge) {
 
 // ---------- updates ----------
 const WHY: Record<string, string> = {
-  none: "There is no version for phones on GitHub yet.",
-  busy: "GitHub is busy. Try again in a while.",
-  offline: "Kanade couldn't reach GitHub. Check the internet connection.",
-  github: "GitHub didn't answer properly. Try again later.",
-  working: "Kanade is still working on the last one.",
-  newest: "You have the latest version.",
-  unsigned: "The update couldn't be proven to be ours, so it wasn't downloaded.",
-  key: "The update couldn't be proven to be ours, so it wasn't used.",
-  damaged: "The download arrived damaged, so it wasn't used. Try again.",
-  save: "The update couldn't be saved. Check that the phone isn't full.",
-  install: "Android couldn't start the installation.",
-  start: "Android didn't install the update.",
-  cancelled: "Nothing was installed.",
+  none: t("There is no version for phones on GitHub yet."),
+  busy: t("GitHub is busy. Try again in a while."),
+  offline: t("Kanade couldn't reach GitHub. Check the internet connection."),
+  github: t("GitHub didn't answer properly. Try again later."),
+  working: t("Kanade is still working on the last one."),
+  newest: t("You have the latest version."),
+  unsigned: t("The update couldn't be proven to be ours, so it wasn't downloaded."),
+  key: t("The update couldn't be proven to be ours, so it wasn't used."),
+  damaged: t("The download arrived damaged, so it wasn't used. Try again."),
+  save: t("The update couldn't be saved. Check that the phone isn't full."),
+  install: t("Android couldn't start the installation."),
+  start: t("Android didn't install the update."),
+  cancelled: t("Nothing was installed."),
 };
 
 function answer<T>(of: "check" | "install", ask: () => void, take: (u: News["update"]["update"]) => T | undefined): Promise<T> {

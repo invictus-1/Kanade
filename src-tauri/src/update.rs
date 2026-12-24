@@ -4,6 +4,7 @@
 //! `--update --stay`: Setup then waits for Kanade to close, installs over it (keeping the pianos,
 //! settings and progress) and offers to open Kanade again.
 
+use crate::words::{put, tr};
 use crate::problem_list::Problem;
 use crate::problems::{note, Detail};
 use serde::Serialize;
@@ -136,7 +137,7 @@ fn noted(p: Problem, e: ureq::Error) -> ureq::Error {
 
 fn unsaved(e: std::io::Error) -> String {
     note(Problem::UpdateSave, &e);
-    format!("Couldn't save the update: {e}")
+    put("Couldn't save the update: {e}", &[("e", &e)])
 }
 
 fn latest() -> Result<(UpdateInfo, Option<Asset>), String> {
@@ -146,20 +147,20 @@ fn latest() -> Result<(UpdateInfo, Option<Asset>), String> {
         .call()
         .map_err(|e| noted(Problem::UpdateCheck, e))
         .map_err(|e| match e {
-            ureq::Error::Status(404, _) => "No releases have been published yet.".to_string(),
-            ureq::Error::Status(403 | 429, _) => "GitHub is limiting requests right now. Try again in a few minutes.".to_string(),
-            ureq::Error::Status(code, _) => format!("GitHub answered with an error ({code})."),
-            ureq::Error::Transport(_) => "Couldn't reach GitHub. Check the internet connection and try again.".to_string(),
+            ureq::Error::Status(404, _) => tr("No releases have been published yet."),
+            ureq::Error::Status(403 | 429, _) => tr("GitHub is limiting requests right now. Try again in a few minutes."),
+            ureq::Error::Status(code, _) => put("GitHub answered with an error ({code}).", &[("code", &code)]),
+            ureq::Error::Transport(_) => tr("Couldn't reach GitHub. Check the internet connection and try again."),
         })?;
     let unclear = |e: String| {
         note(Problem::UpdateCheck, Detail::None);
-        format!("Couldn't read GitHub's answer: {e}")
+        put("Couldn't read GitHub's answer: {e}", &[("e", &e)])
     };
     let body = resp.into_string().map_err(|e| unclear(e.to_string()))?;
     let r: Value = serde_json::from_str(&body).map_err(|e| unclear(e.to_string()))?;
     let s = |k: &str| r[k].as_str().unwrap_or_default().to_string();
     let tag = s("tag_name");
-    let number = stable_tag(&tag).ok_or_else(|| unclear("Unexpected release version.".to_owned()))?;
+    let number = stable_tag(&tag).ok_or_else(|| unclear(tr("Unexpected release version.")))?;
     let current = env!("CARGO_PKG_VERSION").to_string();
     let newer = matches!((version(&tag), version(&current)), (Some(a), Some(b)) if a > b);
     let asset = web_installer(&r);
@@ -192,19 +193,19 @@ fn signature(asset: &Asset) -> Result<String, String> {
         .map(|_| sig)
         .ok_or_else(|| {
             note(Problem::UpdateDownload, Detail::None);
-            "The update's signature couldn't be read, so it wasn't run. Try again, or download it from the release page.".to_string()
+            tr("The update's signature couldn't be read, so it wasn't run. Try again, or download it from the release page.")
         })
 }
 
 fn download(asset: &Asset, mut progress: impl FnMut(u64, u64)) -> Result<Vec<u8>, String> {
-    if !verifiable(asset) { return Err("The release has no usable size or checksum.".into()); }
+    if !verifiable(asset) { return Err(tr("The release has no usable size or checksum.")); }
     let resp = agent().get(&asset.url).call().map_err(|e| noted(Problem::UpdateDownload, e)).map_err(|e| match e {
-        ureq::Error::Status(code, _) => format!("GitHub answered with an error ({code}) while downloading the update."),
-        ureq::Error::Transport(_) => "The download was interrupted. Check the internet connection and try again.".to_string(),
+        ureq::Error::Status(code, _) => put("GitHub answered with an error ({code}) while downloading the update.", &[("code", &code)]),
+        ureq::Error::Transport(_) => tr("The download was interrupted. Check the internet connection and try again."),
     })?;
     let total = resp.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(asset.size);
     let mut out = Vec::new();
-    out.try_reserve_exact(asset.size as usize).map_err(|_| "Not enough memory for the update.")?;
+    out.try_reserve_exact(asset.size as usize).map_err(|_| tr("Not enough memory for the update."))?;
     let mut body = resp.into_reader();
     let mut hash = Sha256::new();
     let mut buf = vec![0u8; 256 << 10];
@@ -212,7 +213,7 @@ fn download(asset: &Asset, mut progress: impl FnMut(u64, u64)) -> Result<Vec<u8>
     loop {
         let n = body.read(&mut buf).map_err(|e| {
             note(Problem::UpdateDownload, &e);
-            "The download was interrupted. Try again.".to_string()
+            tr("The download was interrupted. Try again.")
         })?;
         if n == 0 {
             break;
@@ -233,7 +234,7 @@ fn download(asset: &Asset, mut progress: impl FnMut(u64, u64)) -> Result<Vec<u8>
     let damaged = asset.size == 0 || done != asset.size || asset.sha256.as_deref() != Some(digest.as_str());
     if damaged {
         note(Problem::UpdateDamaged, Detail::None);
-        return Err("The update was damaged on the way, so it wasn't run. Try again.".into());
+        return Err(tr("The update was damaged on the way, so it wasn't run. Try again."));
     }
     progress(done, done);
     Ok(out)
@@ -370,7 +371,7 @@ static INSTALLING: AtomicBool = AtomicBool::new(false);
 #[tauri::command]
 pub async fn install_update(app: AppHandle) -> Result<(), String> {
     if INSTALLING.swap(true, Ordering::SeqCst) {
-        return Err("The update is already downloading.".into());
+        return Err(tr("The update is already downloading."));
     }
     let result = download_and_run(app.clone()).await;
     if result.is_err() {
@@ -385,26 +386,26 @@ async fn download_and_run(app: AppHandle) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let (info, asset) = latest()?;
         if !info.newer {
-            return Err("Kanade is already up to date.".to_string());
+            return Err(tr("Kanade is already up to date."));
         }
-        let asset = asset.ok_or("This release has no installer to download yet. Try again later.")?;
+        let asset = asset.ok_or_else(|| tr("This release has no installer to download yet. Try again later."))?;
         if !verifiable(&asset) {
             note(Problem::UpdateUnsafe, Detail::None);
-            return Err("GitHub didn't give a checksum for this release's installer, so Kanade can't check it and won't run it. Download the update from the release page instead.".to_string());
+            return Err(tr("GitHub didn't give a checksum for this release's installer, so Kanade can't check it and won't run it. Download the update from the release page instead."));
         }
         let data = download(&asset, |done, total| {
             let _ = handle.emit("update-progress", Progress { done, total });
         })?;
         if !signed_name(&data, &signature(&asset)?).is_some_and(|name| signed_release(&name, &info.latest)) {
             note(Problem::UpdateUnsafe, Detail::None);
-            return Err("The update's signature doesn't match, so it wasn't run.".to_string());
+            return Err(tr("The update's signature doesn't match, so it wasn't run."));
         }
         let (exe, _folder, _held) = stage(&std::env::temp_dir(), &info.latest, &data).map_err(unsaved)?;
-        let dir = exe.parent().ok_or("Missing update folder.")?;
+        let dir = exe.parent().ok_or_else(|| tr("Missing update folder."))?;
         // --stay: the finished page waits for a click; Kanade is opened only if the person asks.
         std::process::Command::new(&exe).args(["--update", "--stay"]).current_dir(&dir).spawn().map_err(|e| {
             note(Problem::UpdateStart, &e);
-            format!("Couldn't start the installer: {e}")
+            put("Couldn't start the installer: {e}", &[("e", &e)])
         })?;
         Ok(())
     })
@@ -422,7 +423,7 @@ async fn download_and_run(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn open_release_page(url: String) -> Result<(), String> {
     if !starts_with_ci(&url, &format!("https://github.com/{REPO}/")) || url.contains(['"', ' ', '^', '&']) {
-        return Err("That isn't a Kanade release page.".into());
+        return Err(tr("That isn't a Kanade release page."));
     }
     // By full path, so no explorer.exe in the current folder or on PATH is picked up instead.
     let windows = std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));

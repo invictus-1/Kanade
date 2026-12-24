@@ -2,12 +2,14 @@ import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMem
 import { open } from "@tauri-apps/plugin-dialog";
 import { K } from "../ds";
 import { engine, inTauri, type Difficulty, type FolderSuggestion, type Library as LibraryData, type Song, type SongInfo } from "../engine";
-import { fmtTime, noteName } from "../keys";
+import { fmtTime } from "../keys";
+import { DEFAULT_NAMES, noteName } from "../noteNames";
 import { bridge, isPhone } from "../phone";
 import { live, useLive, type Live } from "../live";
 import { fmtDuration, LEVELS, useStored, type ProgressMap, type Recent, type SongProgress } from "../store";
 import { buildTree, byName, type FolderNode } from "../tree";
 import type { Toast } from "../App";
+import { decimal, number, percent, t, td, tn } from "../words";
 
 type Scope = { kind: "all" } | { kind: "recent" } | { kind: "fav" } | { kind: "folder"; root: string; folder: string };
 type Sort = "name" | "level" | "length" | "newest";
@@ -26,10 +28,10 @@ const NO_STATS: FolderStats = { n: 0, score: 0, duration: 0, newest: 0, levels: 
 
 /** Each sort's natural order and what clicking it again gives. */
 const SORTS: { value: Sort; label: string; up: string; down: string }[] = [
-  { value: "name", label: "Name", up: "A to Z", down: "Z to A" },
-  { value: "level", label: "Level", up: "Easiest first", down: "Hardest first" },
-  { value: "length", label: "Length", up: "Shortest first", down: "Longest first" },
-  { value: "newest", label: "Added", up: "Newest first", down: "Oldest first" },
+  { value: "name", label: t("Name||of the songs"), up: t("A to Z"), down: t("Z to A") },
+  { value: "level", label: t("Level||of the songs"), up: t("Easiest first"), down: t("Hardest first") },
+  { value: "length", label: t("Length"), up: t("Shortest first"), down: t("Longest first") },
+  { value: "newest", label: t("Added||to the library"), up: t("Newest first"), down: t("Oldest first") },
 ];
 
 /** A song playing in the library before it's opened; `gen` is the start that began it. */
@@ -197,7 +199,7 @@ export function Library({ active, library, scanning, folders, suggestions, favou
       starting.current = null;
       previewRef.current = null;
       setPreview(null);
-      toast({ tone: "miss", title: "Couldn't play that file", message: String(e) }, 6000);
+      toast({ tone: "miss", title: t("Couldn't play that file"), message: td(String(e)) }, 6000);
     }
   }, [toast, previewAt]);
   const openRef = useRef(openSong);
@@ -300,14 +302,14 @@ export function Library({ active, library, scanning, folders, suggestions, favou
 
   const addFolder = async () => {
     if (!inTauri) return onAddFolders(suggestions.map((s) => s.path));
-    const picked = await open({ directory: true, multiple: true, title: "Choose folders with MIDI files" });
+    const picked = await open({ directory: true, multiple: true, title: t("Choose folders with MIDI files") });
     const list = Array.isArray(picked) ? picked : picked ? [picked] : [];
     if (list.length) onAddFolders(list);
   };
 
   const openFile = async () => {
     if (!inTauri) return onOpen(library?.songs[0]?.path ?? "preview://prelude");
-    const path = await open({ multiple: false, directory: false, filters: [{ name: "MIDI files", extensions: ["mid", "midi", "kar"] }] });
+    const path = await open({ multiple: false, directory: false, filters: [{ name: t("MIDI files"), extensions: ["mid", "midi", "kar"] }] });
     if (typeof path === "string") onOpen(path);
   };
 
@@ -323,7 +325,7 @@ export function Library({ active, library, scanning, folders, suggestions, favou
     } else if (e.type === "pointerup" || e.type === "pointercancel") sideDrag.current = null;
   };
 
-  const title = searching ? "Search" : scope.kind === "recent" ? "Recently played" : scope.kind === "fav" ? "Favourites" : scope.kind === "folder" ? node?.name ?? "Folder" : "All songs";
+  const title = searching ? t("Search") : scope.kind === "recent" ? t("Recently played") : scope.kind === "fav" ? t("Favourites") : scope.kind === "folder" ? node?.name ?? t("Folder") : t("All songs");
   const crumbs = scope.kind === "folder" && !searching ? crumbsFor(tree, scope.root, scope.folder) : [];
   const empty = !folders.length;
 
@@ -339,17 +341,17 @@ export function Library({ active, library, scanning, folders, suggestions, favou
   return (
     <div className="library">
       <header className="lib-top">
-        <button className="back" onClick={onBack} aria-label="Back to the main menu (Esc)">
+        <button className="back" onClick={onBack} aria-label={t("Back to the main menu (Esc)")}>
           <K.Icon name="chevron-right" size={18} />
-          <span>Menu</span>
+          <span>{t("Menu")}</span>
         </button>
-        <h1 className="lib-heading">Library</h1>
+        <h1 className="lib-heading">{t("Library")}</h1>
         <div className="lib-search">
-          <K.SearchField id="lib-search-input" placeholder={isPhone ? "Search songs and folders" : "Search titles, original titles and folders"} value={query} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value)} shortcut="/" label="Search the library" />
+          <K.SearchField id="lib-search-input" placeholder={isPhone ? t("Search songs and folders") : t("Search titles, original titles and folders")} value={query} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setQuery(e.target.value)} shortcut="/" label={t("Search the library")} />
         </div>
         <div className="lib-actions">
-          {isPhone ? <AddMenu /> : <K.Button variant="ghost" size="sm" icon="import" onClick={openFile}>Open file</K.Button>}
-          <K.IconButton icon="settings" label="Library settings" onClick={onSettings} />
+          {isPhone ? <AddMenu /> : <K.Button variant="ghost" size="sm" icon="import" onClick={openFile}>{t("Open file")}</K.Button>}
+          <K.IconButton icon="settings" label={t("Library settings")} onClick={onSettings} />
         </div>
       </header>
 
@@ -360,29 +362,29 @@ export function Library({ active, library, scanning, folders, suggestions, favou
       ) : (
         <div className="lib-body" style={{ "--side-w": sideW + "px" } as React.CSSProperties}>
           <div
-            className="side-resize" role="separator" aria-orientation="vertical" aria-label="Resize the folder panel" aria-valuenow={sideW} aria-valuemin={180} aria-valuemax={560} tabIndex={0}
-            title="Drag to resize · double-click to reset"
+            className="side-resize" role="separator" aria-orientation="vertical" aria-label={t("Resize the folder panel")} aria-valuenow={sideW} aria-valuemin={180} aria-valuemax={560} tabIndex={0}
+            title={t("Drag to resize · double-click to reset")}
             onPointerDown={onSideHandle} onPointerMove={onSideHandle} onPointerUp={onSideHandle} onPointerCancel={onSideHandle}
             onDoubleClick={() => setSideW(260)}
             onKeyDown={(e) => { if (e.key === "ArrowLeft") setSideW(Math.max(180, sideW - 20)); if (e.key === "ArrowRight") setSideW(Math.min(560, sideW + 20)); }}
           />
-          <aside className="lib-side" aria-label="Library sections">
-            <SideItem icon="library" label="All songs" count={library?.songs.length} on={!searching && scope.kind === "all"} onClick={() => { setQuery(""); setScope({ kind: "all" }); }} />
-            <SideItem icon="hourglass" label="Recently played" count={recents.filter((r) => byPath.has(r.path)).length} on={!searching && scope.kind === "recent"} onClick={() => { setQuery(""); setScope({ kind: "recent" }); }} />
-            <SideItem icon="heart" label="Favourites" count={favourites.filter((p) => byPath.has(p)).length} on={!searching && scope.kind === "fav"} onClick={() => { setQuery(""); setScope({ kind: "fav" }); }} />
+          <aside className="lib-side" aria-label={t("Library sections")}>
+            <SideItem icon="library" label={t("All songs")} count={library?.songs.length} on={!searching && scope.kind === "all"} onClick={() => { setQuery(""); setScope({ kind: "all" }); }} />
+            <SideItem icon="hourglass" label={t("Recently played")} count={recents.filter((r) => byPath.has(r.path)).length} on={!searching && scope.kind === "recent"} onClick={() => { setQuery(""); setScope({ kind: "recent" }); }} />
+            <SideItem icon="heart" label={t("Favourites")} count={favourites.filter((p) => byPath.has(p)).length} on={!searching && scope.kind === "fav"} onClick={() => { setQuery(""); setScope({ kind: "fav" }); }} />
             {isPhone && tree[0]?.children.length ? (
-              <SideItem icon="folder" label="Folders" on={!searching && scope.kind === "folder"} onClick={() => openFolder(tree[0].root, "")} />
+              <SideItem icon="folder" label={t("Folders")} on={!searching && scope.kind === "folder"} onClick={() => openFolder(tree[0].root, "")} />
             ) : null}
             <div className="side-head">
-              <span className="kd-label">Folders</span>
-              <button className="side-add" onClick={addFolder} aria-label="Add a folder"><K.Icon name="plus" size={16} /></button>
+              <span className="kd-label">{t("Folders")}</span>
+              <button className="side-add" onClick={addFolder} aria-label={t("Add a folder")}><K.Icon name="plus" size={16} /></button>
             </div>
             <div className="side-tree">
               {tree.map((n) => (
                 <TreeNode key={n.root} node={n} depth={0} scope={scope} searching={searching} open={open_} setOpen={setOpen} onPick={openFolder} />
               ))}
               {library?.roots.filter((r) => r.missing).map((r) => (
-                <div key={r.path} className="side-missing" title={r.path}><K.Icon name="warn" size={16} /> {r.name} is missing</div>
+                <div key={r.path} className="side-missing" title={r.path}><K.Icon name="warn" size={16} /> {t("{folder} is missing", { folder: r.name })}</div>
               ))}
             </div>
           </aside>
@@ -391,7 +393,7 @@ export function Library({ active, library, scanning, folders, suggestions, favou
             <div className="lib-main-head">
               <div className="lib-title-wrap">
                 {crumbs.length > 1 ? (
-                  <nav className="crumbs" aria-label="Folder path">
+                  <nav className="crumbs" aria-label={t("Folder path")}>
                     {crumbs.slice(0, -1).map((c) => (
                       <button key={c.folder} onClick={() => openFolder(c.root, c.folder)}>{c.name}</button>
                     ))}
@@ -399,15 +401,15 @@ export function Library({ active, library, scanning, folders, suggestions, favou
                 ) : null}
                 <h2 className="lib-title" key={title + (searching ? "" : JSON.stringify(scope))}>{title}</h2>
                 <div className="lib-count kd-muted">
-                  {scanning && !library ? "Reading your library…" : `${(subfolders.length && node ? node.count : songs.length).toLocaleString("en-US")} ${(subfolders.length && node ? node.count : songs.length) === 1 ? "song" : "songs"}`}
-                  {node?.children.length && !searching ? ` · ${node.children.length} ${node.children.length === 1 ? "folder" : "folders"}` : ""}
-                  {flat ? " · subfolders included" : ""}
+                  {scanning && !library ? t("Reading your library…") : tn("{n} songs", subfolders.length && node ? node.count : songs.length, { one: "{n} song" })}
+                  {node?.children.length && !searching ? ` · ${tn("{n} folders", node.children.length, { one: "{n} folder" })}` : ""}
+                  {flat ? " · " + t("subfolders included") : ""}
                 </div>
               </div>
               <div className="lib-tools">
                 {onRemove && scope.kind === "folder" && scope.folder && node && !searching ? (
                   <Confirm
-                    key={scope.folder} label="Remove folder" ask={`Remove ${node.count} ${node.count === 1 ? "song" : "songs"}?`}
+                    key={scope.folder} label={t("Remove folder")} ask={tn("Remove {n} songs?", node.count, { one: "Remove {n} song?" })}
                     onYes={() => {
                       onRemove(scope.root + "/" + scope.folder);
                       openFolder(scope.root, scope.folder.split("/").slice(0, -1).join("/"));
@@ -415,15 +417,15 @@ export function Library({ active, library, scanning, folders, suggestions, favou
                   />
                 ) : null}
                 {node?.children.length && !searching ? (
-                  <K.SegmentedControl size="sm" label="Show" value={flat ? "all" : "folders"} onChange={(v: string) => setView((o) => ({ ...o, flat: v === "all" }))}
-                    options={[{ value: "folders", label: "Folders" }, { value: "all", label: "All songs" }]} />
+                  <K.SegmentedControl size="sm" label={t("Show||folders or songs")} value={flat ? "all" : "folders"} onChange={(v: string) => setView((o) => ({ ...o, flat: v === "all" }))}
+                    options={[{ value: "folders", label: t("Folders") }, { value: "all", label: t("All songs") }]} />
                 ) : null}
                 <LevelFilter value={level} onChange={setLevel} />
-                <div className="sort-ctl" role="group" aria-label="Sort by (click again to reverse)">
+                <div className="sort-ctl" role="group" aria-label={t("Sort by (click again to reverse)")}>
                   {SORTS.map((o) => {
                     const on = sort === o.value;
                     return (
-                      <button key={o.value} className={on ? "is-on" : ""} aria-pressed={on} title={on ? `${desc ? o.down : o.up} · click to reverse` : o.up}
+                      <button key={o.value} className={on ? "is-on" : ""} aria-pressed={on} title={on ? `${desc ? o.down : o.up} · ${t("click to reverse")}` : o.up}
                         onClick={() => setView((v) => (v.sort === o.value ? { ...v, desc: !v.desc } : { ...v, sort: o.value, desc: false }))}>
                         {o.label}
                         {on ? <svg className={"sort-arrow" + (desc ? " is-down" : "")} width="10" height="10" viewBox="0 0 10 10" aria-hidden><path d="M5 8V2M2.5 4.5 5 2l2.5 2.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg> : null}
@@ -449,7 +451,7 @@ export function Library({ active, library, scanning, folders, suggestions, favou
                 />
               ) : !subfolders.length ? (
                 <div className="lib-empty kd-muted">
-                  {searching ? `Nothing matches “${query}”.` : scope.kind === "fav" ? "Songs you heart show up here." : scope.kind === "recent" ? "Songs you play show up here." : level ? `No ${LEVELS[level].toLowerCase()} songs here.` : "No songs here."}
+                  {searching ? t("Nothing matches “{search}”.", { search: query }) : scope.kind === "fav" ? t("Songs you heart show up here.") : scope.kind === "recent" ? t("Songs you play show up here.") : NO_SONGS[level]}
                 </div>
               ) : null}
             </div>
@@ -481,7 +483,7 @@ function SideItem({ icon, label, count, on, onClick }: { icon: "library" | "hour
     <button className={"side-item" + (on ? " is-on" : "")} onClick={onClick} aria-current={on || undefined}>
       <K.Icon name={icon} size={18} />
       <span>{label}</span>
-      {count != null ? <span className="side-count kd-mono">{count}</span> : null}
+      {count != null ? <span className="side-count kd-mono">{number(count)}</span> : null}
     </button>
   );
 }
@@ -497,14 +499,14 @@ function TreeNode({ node, depth, scope, searching, open, setOpen, onPick }: {
     <div className="tree-node">
       <div className={"side-item tree-item" + (on ? " is-on" : "")} style={{ paddingLeft: 4 + depth * 12 }}>
         {node.children.length ? (
-          <button className={"tree-twist" + (isOpen ? " is-open" : "")} aria-label={isOpen ? "Collapse" : "Expand"} aria-expanded={isOpen} onClick={() => setOpen((o) => ({ ...o, [id]: !isOpen }))}>
+          <button className={"tree-twist" + (isOpen ? " is-open" : "")} aria-label={isOpen ? t("Collapse") : t("Expand")} aria-expanded={isOpen} onClick={() => setOpen((o) => ({ ...o, [id]: !isOpen }))}>
             <K.Icon name="chevron-right" size={14} />
           </button>
         ) : <span className="tree-twist" />}
         <button className="tree-label" onClick={() => onPick(node.root, node.folder)} title={node.folder || node.root}>
           <K.Icon name="folder" size={16} />
           <span>{node.name}</span>
-          <span className="side-count kd-mono">{node.count}</span>
+          <span className="side-count kd-mono">{number(node.count)}</span>
         </button>
       </div>
       {isOpen && node.children.length ? (
@@ -527,10 +529,10 @@ function FolderTile({ node, stats, index, onOpen }: { node: FolderNode; stats: F
       <span className="folder-icon"><K.Icon name="folder" size={22} /></span>
       <span className="folder-name">{node.name}</span>
       <span className="folder-meta kd-muted">
-        {node.count} {node.count === 1 ? "song" : "songs"}{duration ? ` · ${fmtDuration(duration)}` : ""}
-        {node.children.length ? ` · ${node.children.length} ${node.children.length === 1 ? "folder" : "folders"}` : ""}
+        {tn("{n} songs", node.count, { one: "{n} song" })}{duration ? ` · ${fmtDuration(duration)}` : ""}
+        {node.children.length ? ` · ${tn("{n} folders", node.children.length, { one: "{n} folder" })}` : ""}
       </span>
-      <span className="folder-spread" aria-label="Songs by level">
+      <span className="folder-spread" aria-label={t("Songs by level")}>
         {spread.map((n, i) => <i key={i} className={`lvl-bar lvl-${i + 1}`} style={{ height: 3 + (n / max) * 15 }} title={`${LEVELS[i + 1]}: ${n}`} />)}
       </span>
     </button>
@@ -539,8 +541,8 @@ function FolderTile({ node, stats, index, onOpen }: { node: FolderNode; stats: F
 
 function LevelFilter({ value, onChange }: { value: number; onChange: (v: number) => void }) {
   return (
-    <div className="level-filter" role="radiogroup" aria-label="Filter by level">
-      <button role="radio" aria-checked={value === 0} className={value === 0 ? "is-on" : ""} onClick={() => onChange(0)}>Any level</button>
+    <div className="level-filter" role="radiogroup" aria-label={t("Filter by level")}>
+      <button role="radio" aria-checked={value === 0} className={value === 0 ? "is-on" : ""} onClick={() => onChange(0)}>{t("Any level")}</button>
       {[1, 2, 3, 4, 5].map((l) => (
         <button key={l} role="radio" aria-checked={value === l} className={`lvl-dot lvl-${l}` + (value === l ? " is-on" : "")} title={LEVELS[l]} aria-label={LEVELS[l]} onClick={() => onChange(value === l ? 0 : l)}>
           <i />
@@ -549,6 +551,9 @@ function LevelFilter({ value, onChange }: { value: number; onChange: (v: number)
     </div>
   );
 }
+
+/** What an empty list says, by the level picked (0 is any). */
+const NO_SONGS = [t("No songs here."), t("No beginner songs here."), t("No easy songs here."), t("No intermediate songs here."), t("No advanced songs here."), t("No virtuoso songs here.")];
 
 /** Row heights, as app.css sets them: rows without a second line are shorter. */
 const ROW_H = 52, ROW_H_SHORT = 48;
@@ -624,7 +629,7 @@ const SongList = memo(function SongList({ songs, scroller, selected, reveal, cur
 
   const end = Math.min(win[1], songs.length), start = Math.min(win[0], end);
   return (
-    <div className="song-list" role="listbox" aria-label="Songs" ref={list} style={{ paddingTop: tops[start], paddingBottom: tops[songs.length] - tops[end] }}>
+    <div className="song-list" role="listbox" aria-label={t("Songs")} ref={list} style={{ paddingTop: tops[start], paddingBottom: tops[songs.length] - tops[end] }}>
       {songs.slice(start, end).map((s, j) => (
         <SongRowItem
           key={s.path} song={s} index={start + j} count={songs.length} delay={animate ? Math.min(j, 18) * 22 : null} short={!hasSubline(s, showFolder)}
@@ -652,11 +657,11 @@ const SongRowItem = memo(function SongRowItem({ song, index, count, delay, short
       onClick={() => onSelect(song.path)}
       onDoubleClick={() => onOpen(song.path)}
     >
-      <button className="row-play" aria-label={`Play ${song.title}`} onClick={(e) => { e.stopPropagation(); onOpen(song.path); }}>
+      <button className="row-play" aria-label={t("Play {song}", { song: song.title })} onClick={(e) => { e.stopPropagation(); onOpen(song.path); }}>
         <K.Icon name="play" size={16} />
       </button>
       <div className="row-text">
-        <div className="row-title">{listening ? <span className="eq" aria-label="Listening"><i /><i /><i /></span> : null}{song.title}</div>
+        <div className="row-title">{listening ? <span className="eq" aria-label={t("Listening")}><i /><i /><i /></span> : null}{song.title}</div>
         <div className="row-sub">
           {song.subtitle ? <span className="row-subtitle">{song.subtitle}</span> : null}
           {showFolder && song.folder ? <span className="row-folder">{song.folder.split("/").pop()}</span> : null}
@@ -668,7 +673,7 @@ const SongRowItem = memo(function SongRowItem({ song, index, count, delay, short
       </div>
       <ProgressMark progress={progress} />
       <div className="row-len kd-mono">{fmtTime(song.duration)}</div>
-      <button className={"row-fav" + (favourite ? " is-on" : "")} aria-label={favourite ? "Remove from favourites" : "Add to favourites"} aria-pressed={favourite} onClick={(e) => { e.stopPropagation(); onFavourite(song.path); }}>
+      <button className={"row-fav" + (favourite ? " is-on" : "")} aria-label={favourite ? t("Remove from favourites") : t("Add to favourites")} aria-pressed={favourite} onClick={(e) => { e.stopPropagation(); onFavourite(song.path); }}>
         <K.Icon name="heart" size={16} />
       </button>
     </div>
@@ -678,12 +683,12 @@ const SongRowItem = memo(function SongRowItem({ song, index, count, delay, short
 /** Nothing yet, a dot once played, a ring for the best accuracy, a gold check once mastered. */
 function ProgressMark({ progress }: { progress?: SongProgress }) {
   if (!progress || !progress.plays) return <span className="pmark" />;
-  if (progress.mastered) return <span className="pmark is-mastered" title="Mastered"><K.Icon name="check" size={12} strokeWidth={3} /></span>;
+  if (progress.mastered) return <span className="pmark is-mastered" title={t("Mastered")}><K.Icon name="check" size={12} strokeWidth={3} /></span>;
   const acc = progress.bestAccuracy;
-  if (acc == null) return <span className="pmark is-played" title={`Played ${progress.plays} ${progress.plays === 1 ? "time" : "times"}`}><i /></span>;
+  if (acc == null) return <span className="pmark is-played" title={tn("Played {n} times", progress.plays, { one: "Played {n} time" })}><i /></span>;
   const c = 2 * Math.PI * 7;
   return (
-    <span className="pmark is-ring" title={`Best accuracy ${(acc * 100).toFixed(0)}%`}>
+    <span className="pmark is-ring" title={t("Best accuracy {percent}", { percent: percent(acc) })}>
       <svg viewBox="0 0 18 18" width="18" height="18" aria-hidden>
         <circle cx="9" cy="9" r="7" className="ring-bg" />
         <circle cx="9" cy="9" r="7" className="ring-fg" strokeDasharray={`${acc * c} ${c}`} transform="rotate(-90 9 9)" />
@@ -701,16 +706,28 @@ function Meter({ level }: { level: number }) {
 }
 
 const ASPECTS: { key: keyof Difficulty; label: string; about: string }[] = [
-  { key: "speed", label: "Speed", about: "How fast each hand has to move, and both together" },
-  { key: "stretch", label: "Stretch", about: "How wide chords and octaves open the hand" },
-  { key: "leaps", label: "Leaps", about: "Quick jumps further than the hand can reach" },
-  { key: "chords", label: "Chords", about: "How many notes each hand presses at once" },
-  { key: "independence", label: "Hand independence", about: "One hand striking in the middle of the other's figure" },
-  { key: "reading", label: "Reading", about: "Sharps, flats and chromatic notes" },
-  { key: "stamina", label: "Stamina", about: "How long the hands must keep going" },
+  { key: "speed", label: t("Speed||of the hands"), about: t("How fast each hand has to move, and both together") },
+  { key: "stretch", label: t("Stretch||of the hand"), about: t("How wide chords and octaves open the hand") },
+  { key: "leaps", label: t("Leaps"), about: t("Quick jumps further than the hand can reach") },
+  { key: "chords", label: t("Chords"), about: t("How many notes each hand presses at once") },
+  { key: "independence", label: t("Hand independence"), about: t("One hand striking in the middle of the other's figure") },
+  { key: "reading", label: t("Reading||sheet music"), about: t("Sharps, flats and chromatic notes") },
+  { key: "stamina", label: t("Stamina"), about: t("How long the hands must keep going") },
 ];
 
-const INTERVALS = ["unison", "minor 2nd", "2nd", "minor 3rd", "3rd", "4th", "tritone", "5th", "minor 6th", "6th", "minor 7th", "7th", "octave", "minor 9th", "9th", "minor 10th", "10th"];
+/** The widest chord, from a fifth (7 keys) to a tenth (16 keys) and more. */
+const WIDEST = [
+  t("Widest chord: a 5th"),
+  t("Widest chord: a minor 6th"),
+  t("Widest chord: a 6th"),
+  t("Widest chord: a minor 7th"),
+  t("Widest chord: a 7th"),
+  t("Widest chord: an octave"),
+  t("Widest chord: a minor 9th"),
+  t("Widest chord: a 9th"),
+  t("Widest chord: a minor 10th"),
+  t("Widest chord: a 10th"),
+];
 
 function Detail({ song, progress, favourite, onOpen, onFavourite, playhead, onListen, onStopListening, onRemove }: {
   song: SongInfo | null; progress?: SongProgress; favourite: boolean; onOpen: (path: string, at?: number, loop?: [number, number]) => void; onFavourite: (path: string) => void;
@@ -741,16 +758,16 @@ function Detail({ song, progress, favourite, onOpen, onFavourite, playhead, onLi
     };
   }, [song?.path]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!song) return <aside className="lib-detail is-empty kd-muted">Pick a song to see how it plays.</aside>;
+  if (!song) return <aside className="lib-detail is-empty kd-muted">{t("Pick a song to see how it plays.")}</aside>;
   const d = song.difficulty;
   const top = [...ASPECTS].sort((a, b) => (d[b.key] as number) - (d[a.key] as number)).slice(0, 2).map((a) => a.key);
   const facts = [
-    `Up to ${d.handSpeed} notes a second in one hand`,
-    d.span >= 7 ? `Widest chord: ${/^[aeiou]/.test(INTERVALS[Math.min(d.span, 16)]) ? "an" : "a"} ${INTERVALS[Math.min(d.span, 16)]}` : "Small hand positions",
-    d.leapsPerMinute >= 3 ? `${d.leapsPerMinute} quick leaps a minute` : "Hardly any leaps",
+    tn("Up to {n} notes a second in one hand", d.handSpeed, { one: "Up to {n} note a second in one hand" }),
+    d.span >= 7 ? WIDEST[Math.min(d.span, 16) - 7] : t("Small hand positions"),
+    d.leapsPerMinute >= 3 ? tn("{n} quick leaps a minute", d.leapsPerMinute, { one: "{n} quick leap a minute" }) : t("Hardly any leaps"),
   ];
   return (
-    <aside className="lib-detail" aria-label="Song details">
+    <aside className="lib-detail" aria-label={t("Song details")}>
       <div className="detail-inner" key={song.path}>
         <div className="detail-head">
           <h3 className="detail-title">{song.title}</h3>
@@ -761,23 +778,23 @@ function Detail({ song, progress, favourite, onOpen, onFavourite, playhead, onLi
         <Roll song={full} info={song} playhead={playhead} onPick={(t) => onListen(song.path, t)} />
 
         <div className="detail-actions">
-          <K.Button variant="primary" size="lg" icon="play" onClick={() => onOpen(song.path)}>Play</K.Button>
-          <K.Button variant="secondary" size="lg" icon={preview ? "stop" : "headphones"} onClick={() => (preview ? onStopListening() : onListen(song.path))} title={preview ? "Stop listening (Space)" : "Listen without opening (Space) · click the overview to start anywhere"}>
-            {preview ? "Stop" : "Listen"}
+          <K.Button variant="primary" size="lg" icon="play" onClick={() => onOpen(song.path)}>{t("Play")}</K.Button>
+          <K.Button variant="secondary" size="lg" icon={preview ? "stop" : "headphones"} onClick={() => (preview ? onStopListening() : onListen(song.path))} title={preview ? t("Stop listening (Space)") : t("Listen without opening (Space) · click the overview to start anywhere")}>
+            {preview ? t("Stop||listening") : t("Listen")}
           </K.Button>
           {d.level >= 3 ? (
-            <K.Button variant="secondary" size="lg" icon="loop" onClick={() => onOpen(song.path, Math.max(0, d.hardestAt - 1), [Math.max(0, d.hardestAt - 1), Math.min(song.duration, d.hardestAt + 5)])} title="Loop the most demanding passage">
-              Hardest part · {fmtTime(d.hardestAt)}
+            <K.Button variant="secondary" size="lg" icon="loop" onClick={() => onOpen(song.path, Math.max(0, d.hardestAt - 1), [Math.max(0, d.hardestAt - 1), Math.min(song.duration, d.hardestAt + 5)])} title={t("Loop the most demanding passage")}>
+              {t("Hardest part · {time}", { time: fmtTime(d.hardestAt) })}
             </K.Button>
           ) : null}
-          <K.IconButton icon="heart" variant="outline" size="lg" label={favourite ? "Remove from favourites" : "Add to favourites"} active={favourite} onClick={() => onFavourite(song.path)} />
+          <K.IconButton icon="heart" variant="outline" size="lg" label={favourite ? t("Remove from favourites") : t("Add to favourites")} active={favourite} onClick={() => onFavourite(song.path)} />
         </div>
 
         <Progress progress={progress} />
 
         <div className="detail-level">
           <div className={`detail-level-name lvl lvl-${d.level}`}>{LEVELS[d.level]}</div>
-          <div className="detail-score kd-mono"><b>{d.score.toFixed(1)}</b> / 10</div>
+          <div className="detail-score kd-mono"><b>{decimal(d.score)}</b> / 10</div>
         </div>
         <div className="aspects">
           {ASPECTS.map((a) => {
@@ -795,32 +812,32 @@ function Detail({ song, progress, favourite, onOpen, onFavourite, playhead, onLi
         </ul>
 
         <dl className="stats">
-          <div><dt>Length</dt><dd className="kd-mono">{fmtTime(song.duration)}</dd></div>
-          <div><dt>Notes</dt><dd className="kd-mono">{song.notes.toLocaleString("en-US")}</dd></div>
-          <div><dt>Tempo</dt><dd className="kd-mono">{Math.round(song.bpm)} BPM</dd></div>
-          <div><dt>Range</dt><dd className="kd-mono">{noteName(song.low)}–{noteName(song.high)}</dd></div>
-          <div className="wide"><dt>Hands</dt><dd>{song.handsFromFile ? "From the file's parts" : "Split at middle C"}</dd></div>
+          <div><dt>{t("Length")}</dt><dd className="kd-mono">{fmtTime(song.duration)}</dd></div>
+          <div><dt>{t("Notes")}</dt><dd className="kd-mono">{number(song.notes)}</dd></div>
+          <div><dt>{t("Tempo")}</dt><dd className="kd-mono">{t("{n} BPM", { n: Math.round(song.bpm) })}</dd></div>
+          <div><dt>{t("Range||lowest to highest note")}</dt><dd className="kd-mono">{noteName(song.low, DEFAULT_NAMES, true)}–{noteName(song.high, DEFAULT_NAMES, true)}</dd></div>
+          <div className="wide"><dt>{t("Hands")}</dt><dd>{song.handsFromFile ? t("From the file's parts") : t("Split at middle C")}</dd></div>
         </dl>
-        {onRemove ? <Confirm label="Remove from Kanade" ask="Really remove it?" onYes={onRemove} /> : null}
+        {onRemove ? <Confirm label={t("Remove from Kanade")} ask={t("Really remove it?")} onYes={onRemove} /> : null}
       </div>
     </aside>
   );
 }
 
 function Progress({ progress: p }: { progress?: SongProgress }) {
-  if (!p || !p.plays) return <div className="progress is-new kd-muted">Not played yet.</div>;
+  if (!p || !p.plays) return <div className="progress is-new kd-muted">{t("Not played yet.")}</div>;
   return (
     <div className={"progress" + (p.mastered ? " is-mastered" : "")}>
       <div className="progress-head">
-        <span className="kd-label">Your progress</span>
-        {p.mastered ? <span className="mastered"><K.Icon name="check" size={14} strokeWidth={3} /> Mastered</span> : null}
+        <span className="kd-label">{t("Your progress")}</span>
+        {p.mastered ? <span className="mastered"><K.Icon name="check" size={14} strokeWidth={3} /> {t("Mastered")}</span> : null}
       </div>
       <div className="progress-grid">
-        <div><b className="kd-mono">{p.bestAccuracy != null ? Math.round(p.bestAccuracy * 100) + "%" : "–"}</b><span>best accuracy</span></div>
-        <div><b className="kd-mono">{p.bestSpeed != null ? Math.round(p.bestSpeed * 100) + "%" : "–"}</b><span>fastest clean tempo</span></div>
-        <div><b className="kd-mono">{p.completions}</b><span>{p.completions === 1 ? "time finished" : "times finished"}</span></div>
+        <div><b className="kd-mono">{p.bestAccuracy != null ? percent(p.bestAccuracy) : "–"}</b><span>{t("best accuracy")}</span></div>
+        <div><b className="kd-mono">{p.bestSpeed != null ? percent(p.bestSpeed) : "–"}</b><span>{t("fastest clean tempo")}</span></div>
+        <div><b className="kd-mono">{number(p.completions)}</b><span>{tn("times finished", p.completions, { one: "time finished" })}</span></div>
       </div>
-      <div className="progress-foot kd-muted">Practised {fmtDuration(p.seconds)} · played {p.plays} {p.plays === 1 ? "time" : "times"}</div>
+      <div className="progress-foot kd-muted">{t("Practised {time}", { time: fmtDuration(p.seconds) })} · {tn("played {n} times", p.plays, { one: "played {n} time" })}</div>
     </div>
   );
 }
@@ -855,13 +872,13 @@ function Roll({ song, info, playhead, onPick }: { song: Song | null; info: SongI
   return (
     <div
       className={"roll" + (song ? " is-ready" : "")}
-      title={isPhone ? undefined : "Click to listen from here"}
+      title={isPhone ? undefined : t("Click to listen from here")}
       onClick={(e) => {
         const r = e.currentTarget.getBoundingClientRect();
         onPick(Math.max(0, ((e.clientX - r.left) / r.width) * info.duration));
       }}
     >
-      <canvas ref={ref} aria-label="Overview of the whole song" />
+      <canvas ref={ref} aria-label={t("Overview of the whole song")} />
       {playhead ? <RollHead at={playhead} duration={info.duration} /> : null}
       {d.level >= 3 ? <span className="roll-hard" style={{ left: (d.hardestAt / info.duration) * 100 + "%", width: (4 / Math.max(1, info.duration)) * 100 + "%" }} /> : null}
     </div>
@@ -886,8 +903,8 @@ export function Confirm({ label, ask, onYes }: { label: string; ask: string; onY
   return (
     <div className="confirm">
       <span>{ask}</span>
-      <K.Button variant="secondary" size="sm" onClick={onYes}>Remove</K.Button>
-      <K.Button variant="ghost" size="sm" onClick={() => setAsking(false)}>Keep</K.Button>
+      <K.Button variant="secondary" size="sm" onClick={onYes}>{t("Remove")}</K.Button>
+      <K.Button variant="ghost" size="sm" onClick={() => setAsking(false)}>{t("Keep||don't remove")}</K.Button>
     </div>
   );
 }
@@ -918,11 +935,11 @@ function AddMenu() {
   };
   return (
     <div className="add-menu" ref={box}>
-      <K.IconButton icon="plus" label="Add songs" active={open} onClick={() => setOpen((o) => !o)} />
+      <K.IconButton icon="plus" label={t("Add songs")} active={open} onClick={() => setOpen((o) => !o)} />
       {open ? (
         <div className="add-pop" role="menu">
-          <button role="menuitem" onClick={() => choose("addSongs")}><K.Icon name="import" size={18} /> Songs…</button>
-          <button role="menuitem" onClick={() => choose("addFolder")}><K.Icon name="folder" size={18} /> A whole folder…</button>
+          <button role="menuitem" onClick={() => choose("addSongs")}><K.Icon name="import" size={18} /> {t("Songs…")}</button>
+          <button role="menuitem" onClick={() => choose("addFolder")}><K.Icon name="folder" size={18} /> {t("A whole folder…")}</button>
         </div>
       ) : null}
     </div>
@@ -933,10 +950,10 @@ function PhoneWelcome() {
   return (
     <div className="welcome">
       <div className="welcome-mark" aria-hidden>奏</div>
-      <h2 className="welcome-title">No songs yet</h2>
-      <p className="kd-muted welcome-sub">Add MIDI files from this phone, one by one or a whole folder. Kanade keeps its own copies, so the originals stay as they are.</p>
-      <K.Button variant="primary" size="lg" icon="import" onClick={() => bridge!.addSongs()}>Add songs…</K.Button>
-      <K.Button variant="secondary" size="lg" icon="folder" onClick={() => bridge!.addFolder()}>Add a folder…</K.Button>
+      <h2 className="welcome-title">{t("No songs yet")}</h2>
+      <p className="kd-muted welcome-sub">{t("Add MIDI files from this phone, one by one or a whole folder. Kanade keeps its own copies, so the originals stay as they are.")}</p>
+      <K.Button variant="primary" size="lg" icon="import" onClick={() => bridge!.addSongs()}>{t("Add songs…")}</K.Button>
+      <K.Button variant="secondary" size="lg" icon="folder" onClick={() => bridge!.addFolder()}>{t("Add a folder…")}</K.Button>
     </div>
   );
 }
@@ -945,11 +962,11 @@ function Welcome({ suggestions, onAdd, onChoose }: { suggestions: FolderSuggesti
   return (
     <div className="welcome">
       <div className="welcome-mark" aria-hidden>奏</div>
-      <h2 className="welcome-title">Where are your MIDI files?</h2>
-      <p className="kd-muted welcome-sub">Pick one or more folders. Kanade reads every song inside, subfolders included, and checks them again each time it starts.</p>
+      <h2 className="welcome-title">{t("Where are your MIDI files?")}</h2>
+      <p className="kd-muted welcome-sub">{t("Pick one or more folders. Kanade reads every song inside, subfolders included, and checks them again each time it starts.")}</p>
       {suggestions.length ? (
         <div className="welcome-suggest">
-          <div className="kd-label">Found on this PC</div>
+          <div className="kd-label">{t("Found on this PC")}</div>
           {suggestions.map((s, i) => (
             <button key={s.path} className="suggest-row" style={{ animationDelay: 200 + i * 60 + "ms" }} onClick={() => onAdd([s.path])}>
               <K.Icon name="folder" size={20} />
@@ -957,13 +974,13 @@ function Welcome({ suggestions, onAdd, onChoose }: { suggestions: FolderSuggesti
                 <span className="suggest-name">{s.name}</span>
                 <span className="suggest-path kd-mono kd-muted">{s.path}</span>
               </span>
-              <span className="suggest-count">{s.songs} {s.songs === 1 ? "song" : "songs"}</span>
+              <span className="suggest-count">{tn("{n} songs", s.songs, { one: "{n} song" })}</span>
               <K.Icon name="plus" size={18} />
             </button>
           ))}
         </div>
       ) : null}
-      <K.Button variant={suggestions.length ? "secondary" : "primary"} size="lg" icon="folder" onClick={onChoose}>Choose a folder…</K.Button>
+      <K.Button variant={suggestions.length ? "secondary" : "primary"} size="lg" icon="folder" onClick={onChoose}>{t("Choose a folder…")}</K.Button>
     </div>
   );
 }

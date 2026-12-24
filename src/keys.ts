@@ -45,9 +45,6 @@ export function fitRange(lo: number, hi: number): [number, number] {
   return [a, b];
 }
 
-const NAMES = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
-export const noteName = (m: number) => NAMES[m % 12] + (Math.floor(m / 12) - 1);
-
 export function fmtTime(s: number) {
   s = Math.max(0, Math.floor(s));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;

@@ -1,3 +1,4 @@
+import { t as say } from "./words";
 import { memo, useEffect, useMemo, useRef } from "react";
 import type { SongNote } from "./engine";
 import { layout } from "./keys";
@@ -349,7 +350,7 @@ export const Highway = memo(function Highway({ notes, getNow, from, to, windowSe
 
   return (
     <div className="kd-lane hw-lane" style={{ height }}>
-      <canvas ref={canvas} className="hw-canvas" onPointerDown={onPointer} onPointerMove={onPointer} onPointerUp={onPointer} onPointerCancel={onPointer} aria-label="Falling notes: drag or scroll to move through the song" />
+      <canvas ref={canvas} className="hw-canvas" onPointerDown={onPointer} onPointerMove={onPointer} onPointerUp={onPointer} onPointerCancel={onPointer} aria-label={say("Falling notes: drag or scroll to move through the song")} />
       <div className="kd-hitline" />
     </div>
   );

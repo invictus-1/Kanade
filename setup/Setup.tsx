@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { K } from "../src/ds";
 import { live, type Live } from "../src/live";
 import { THEMES } from "../src/store";
+import { percent, t as say, td, tn } from "../src/words";
+import { Rich } from "../src/rich";
 import Art from "./Art";
 import { api, fmtBytes, type Progress, type Room, type SetupInfo, type Suggestion } from "./api";
 
@@ -12,21 +14,21 @@ type Stage = "welcome" | "music" | "options" | "installing" | "ready" | "failed"
 const CHORD = [48, 55, 60, 64, 67, 72, 76, 79, 84];
 
 function phaseTitle(p: Progress | null, uninstalling: boolean, quick = false) {
-  if (uninstalling) return p?.phase === "finishing" ? "Tidying up…" : "Lowering the lid…";
-  if (!p) return quick ? "Waiting for Kanade to close…" : "Getting ready…";
-  if (p.phase === "finishing") return "Finishing touches…";
-  if (p.phase === "download") return p.file.startsWith("instruments/accurate-salamander") ? "Fetching the concert grand…" : "Fetching the second piano…";
-  if (p.file.startsWith("instruments/accurate-salamander")) return "Tuning the concert grand…";
-  if (p.file.startsWith("instruments/")) return "Voicing the second piano…";
-  if (p.file.startsWith("songs/")) return "Shelving the music…";
-  return "Placing Kanade…";
+  if (uninstalling) return p?.phase === "finishing" ? say("Tidying up…") : say("Lowering the lid…");
+  if (!p) return quick ? say("Waiting for Kanade to close…") : say("Getting ready…");
+  if (p.phase === "finishing") return say("Finishing touches…");
+  if (p.phase === "download") return p.file.startsWith("instruments/accurate-salamander") ? say("Fetching the concert grand…") : say("Fetching the second piano…");
+  if (p.file.startsWith("instruments/accurate-salamander")) return say("Tuning the concert grand…");
+  if (p.file.startsWith("instruments/")) return say("Voicing the second piano…");
+  if (p.file.startsWith("songs/")) return say("Shelving the music…");
+  return say("Placing Kanade…");
 }
 
 function fmtEta(s: number) {
   if (!isFinite(s) || s <= 0) return "";
-  if (s < 5) return "a few seconds left";
-  if (s < 60) return `about ${Math.ceil(s / 5) * 5} s left`;
-  return `about ${Math.round(s / 60)} min left`;
+  if (s < 5) return say("a few seconds left");
+  if (s < 60) return say("about {n} s left", { n: Math.ceil(s / 5) * 5 });
+  return say("about {n} min left", { n: Math.round(s / 60) });
 }
 
 /** Letters that rise one after another. */
@@ -43,7 +45,7 @@ function Rise({ text, delay = 0, className }: { text: string; delay?: number; cl
 /** The big percentage: redraws only when the whole number changes. */
 function Percent({ shown }: { shown: Live<number> }) {
   const pct = useSyncExternalStore(shown.subscribe, () => Math.floor(shown.get() * 100));
-  return <div className="big-pct"><span className="kd-mono">{pct}</span><small>%</small></div>;
+  return <div className="big-pct"><span className="kd-mono">{pct}</span><small>{percent(0).replace(/\d/, "")}</small></div>;
 }
 
 /** The progress bar, in steps of a tenth of a percent (well under a pixel). */
@@ -98,7 +100,7 @@ export default function Setup() {
   const uninstalling = info?.mode === "uninstall";
   const updating = !uninstalling && !!info?.existing;
   const flow: Stage[] = uninstalling ? ["confirm", "removing", "removed"] : updating ? ["welcome", "options", "installing", "ready"] : ["welcome", "music", "options", "installing", "ready"];
-  const stepNames = uninstalling ? ["Confirm", "Remove", "Done"] : updating ? ["Welcome", "Options", "Update", "Ready"] : ["Welcome", "Music", "Options", "Install", "Ready"];
+  const stepNames = uninstalling ? [say("Confirm||setup step"), say("Remove||setup step"), say("Done||setup step")] : updating ? [say("Welcome||setup step"), say("Options||setup step"), say("Update||setup step"), say("Ready||setup step")] : [say("Welcome||setup step"), say("Music||setup step"), say("Options||setup step"), say("Install||setup step"), say("Ready||setup step")];
   const stepAt = Math.max(0, flow.indexOf(stage === "failed" ? (uninstalling ? "removing" : "installing") : stage));
   const busy = stage === "installing" || stage === "removing";
   const free = room?.free ?? null, need = room?.need ?? info?.bytes ?? 0, download = room?.download ?? info?.download ?? 0;
@@ -151,7 +153,7 @@ export default function Setup() {
         }
       }),
       api.onFinished((f) => {
-        if (!f.ok) { setError(f.error ?? "Something went wrong."); go("failed"); return; }
+        if (!f.ok) { setError(f.error ?? say("Something went wrong.")); go("failed"); return; }
         setLeft(f.left ?? null);
         setTimeout(() => go(uninstalling ? "removed" : "ready"), 450);
       }),
@@ -198,10 +200,10 @@ export default function Setup() {
     samples.current = [];
     if (uninstalling) {
       go("removing");
-      api.uninstall(keepData).catch((e) => { setError(String(e)); go("failed"); });
+      api.uninstall(keepData).catch((e) => { setError(td(String(e))); go("failed"); });
     } else {
       go("installing");
-      api.install({ dir, desktop, startMenu, associate, theme, folders }).catch((e) => { setError(String(e)); go("failed"); });
+      api.install({ dir, desktop, startMenu, associate, theme, folders }).catch((e) => { setError(td(String(e))); go("failed"); });
     }
   };
 
@@ -285,14 +287,14 @@ export default function Setup() {
   else if (stage === "welcome") {
     pane = (
       <div className="pane" key="welcome">
-        <h1 className="kd-inst-title">{updating ? "Update Kanade" : "Welcome to Kanade"}</h1>
+        <h1 className="kd-inst-title">{updating ? say("Update Kanade") : say("Welcome to Kanade")}</h1>
         {updating ? (
-          <p className="kd-inst-text">Version {info.existing!.version || "?"} is installed. Setup will bring it to {info.version}; your songs, settings and progress stay as they are.</p>
+          <p className="kd-inst-text">{say("Version {old} is installed. Setup will bring it to {new}; your songs, settings and progress stay as they are.", { old: info.existing!.version || "?", new: info.version })}</p>
         ) : (
-          <p className="kd-inst-text">Play, practise and listen to any MIDI file on a concert grand. First, choose how Kanade should look; you can change it any time in Settings.</p>
+          <p className="kd-inst-text">{say("Play, practise and listen to any MIDI file on a concert grand. First, choose how Kanade should look; you can change it any time in Settings.")}</p>
         )}
         {!updating && (
-          <div className="themes" role="radiogroup" aria-label="Theme">
+          <div className="themes" role="radiogroup" aria-label={say("Theme")}>
             {THEMES.map((t) => (
               <button key={t.id} type="button" role="radio" aria-checked={theme === t.id} className={"theme" + (theme === t.id ? " is-on" : "")} onClick={() => setTheme(t.id)}>
                 <span className="kd-inst-swatch" data-theme={t.id}><i /><b /></span>
@@ -302,20 +304,20 @@ export default function Setup() {
           </div>
         )}
         <div className="actions">
-          <K.Button variant="primary" iconRight="chevron-right" onClick={next} autoFocus>Continue</K.Button>
+          <K.Button variant="primary" iconRight="chevron-right" onClick={next} autoFocus>{say("Continue")}</K.Button>
         </div>
       </div>
     );
   } else if (stage === "music") {
     pane = (
       <div className="pane" key="music">
-        <h1 className="kd-inst-title">Where's your music?</h1>
-        <p className="kd-inst-text">Kanade keeps your library up to date as you add MIDI files. Pick folders now, or add them later in Settings.</p>
+        <h1 className="kd-inst-title">{say("Where's your music?")}</h1>
+        <p className="kd-inst-text">{say("Kanade keeps your library up to date as you add MIDI files. Pick folders now, or add them later in Settings.")}</p>
         <div className="folders">
           {suggestions == null ? (
-            <div className="folders-searching"><span className="dot-pulse" /> Looking for MIDI files…</div>
+            <div className="folders-searching"><span className="dot-pulse" /> {say("Looking for MIDI files…")}</div>
           ) : suggestions.length === 0 ? (
-            <div className="folders-empty">No MIDI files turned up in Documents, Music, Downloads or the desktop.</div>
+            <div className="folders-empty">{say("No MIDI files turned up in Documents, Music, Downloads or the desktop.")}</div>
           ) : (
             suggestions.map((s, i) => {
               const on = folders.includes(s.path);
@@ -327,44 +329,44 @@ export default function Setup() {
                     <span className="folder-name">{s.name}</span>
                     <span className="folder-path kd-mono">{s.path}</span>
                   </span>
-                  {s.songs >= 0 && <span className="folder-count">{s.songs} {s.songs === 1 ? "song" : "songs"}</span>}
+                  {s.songs >= 0 && <span className="folder-count">{tn("{n} songs", s.songs, { one: "{n} song" })}</span>}
                 </button>
               );
             })
           )}
         </div>
         <div className="actions">
-          <K.Button variant="ghost" icon="folder" onClick={addFolder}>Add a folder</K.Button>
+          <K.Button variant="ghost" icon="folder" onClick={addFolder}>{say("Add a folder")}</K.Button>
           <span className="grow" />
-          <K.Button variant="ghost" onClick={prev}>Back</K.Button>
-          <K.Button variant="primary" iconRight="chevron-right" onClick={next}>Continue</K.Button>
+          <K.Button variant="ghost" onClick={prev}>{say("Back")}</K.Button>
+          <K.Button variant="primary" iconRight="chevron-right" onClick={next}>{say("Continue")}</K.Button>
         </div>
       </div>
     );
   } else if (stage === "options") {
     pane = (
       <div className="pane" key="options">
-        <h1 className="kd-inst-title">Final touches</h1>
+        <h1 className="kd-inst-title">{say("Final touches")}</h1>
         <div className="kd-inst-path">
           <K.Icon name="folder" size={18} />
           <span className="kd-mono" title={dir}>{dir}</span>
-          <K.Button size="sm" onClick={async () => { const p = await api.pickFolder(dir); if (p) setDir(/kanade$/i.test(p) ? p : p.replace(/[\\/]$/, "") + "\\Kanade"); }}>Change</K.Button>
+          <K.Button size="sm" onClick={async () => { const p = await api.pickFolder(dir); if (p) setDir(/kanade$/i.test(p) ? p : p.replace(/[\\/]$/, "") + "\\Kanade"); }}>{say("Change")}</K.Button>
         </div>
         <p className={"kd-inst-note" + (short ? " is-short" : "")}>
-          <span className="kd-mono">{fmtBytes(need)}</span> needed{info.download > 0 && download === 0 ? "" : ", with both grand pianos"}{free != null && <> · <span className="kd-mono">{fmtBytes(free)}</span> free</>}
-          {download > 0 && <><br />The pianos (<span className="kd-mono">{fmtBytes(download)}</span>) download from GitHub during the install.</>}
-          {short && " — not enough room on this drive."}
+          {info.download > 0 && download === 0 ? say("{size} needed", { size: fmtBytes(need) }) : say("{size} needed, with both grand pianos", { size: fmtBytes(need) })}{free != null && <> · {say("{size} free", { size: fmtBytes(free) })}</>}
+          {download > 0 && <><br />{say("The pianos ({size}) download from GitHub during the install.", { size: fmtBytes(download) })}</>}
+          {short && <> {say("There isn't enough room on this drive.")}</>}
         </p>
         <div className="toggles">
-          <K.Toggle label="Desktop shortcut" checked={desktop} onChange={setDesktop} />
-          <K.Toggle label="Start menu shortcut" checked={startMenu} onChange={setStartMenu} />
-          <K.Toggle label="Offer Kanade for MIDI files" description="Adds Kanade to “Open with”. Your default app stays the same." checked={associate} onChange={setAssociate} />
+          <K.Toggle label={say("Desktop shortcut")} checked={desktop} onChange={setDesktop} />
+          <K.Toggle label={say("Start menu shortcut")} checked={startMenu} onChange={setStartMenu} />
+          <K.Toggle label={say("Offer Kanade for MIDI files")} description={say("Adds Kanade to “Open with”. Your default app stays the same.")} checked={associate} onChange={setAssociate} />
         </div>
         <div className="actions">
-          <span className="fine">Installs for you only · no administrator needed{info.test && " · test run"}</span>
+          <span className="fine">{say("Installs for you only · no administrator needed")}{info.test && " · test run"}</span>
           <span className="grow" />
-          <K.Button variant="ghost" onClick={prev}>Back</K.Button>
-          <K.Button variant="primary" icon="import" onClick={next} disabled={!canInstall}>{updating ? "Update" : "Install"}</K.Button>
+          <K.Button variant="ghost" onClick={prev}>{say("Back")}</K.Button>
+          <K.Button variant="primary" icon="import" onClick={next} disabled={!canInstall}>{updating ? say("Update") : say("Install")}</K.Button>
         </div>
       </div>
     );
@@ -378,10 +380,10 @@ export default function Setup() {
         <Bar shown={shown} />
         <div className="kd-inst-file">
           <span className="kd-mono kd-muted">{p?.file || " "}</span>
-          {files && !uninstalling && p && <span className="kd-mono">{fmtBytes(p.done)} of {fmtBytes(p.total)}</span>}
+          {files && !uninstalling && p && <span className="kd-mono">{say("{done} of {total}", { done: fmtBytes(p.done), total: fmtBytes(p.total) })}</span>}
         </div>
         <p className="kd-inst-note">
-          {!uninstalling && files && rate > 0 ? <>{p!.phase === "download" ? "Downloading at " : ""}{fmtBytes(rate)}/s · {fmtEta((p!.total - p!.done) / rate)}</> : " "}
+          {!uninstalling && files && rate > 0 ? <>{p!.phase === "download" ? say("Downloading at {size}/s", { size: fmtBytes(rate) }) : say("{size}/s", { size: fmtBytes(rate) })} · {fmtEta((p!.total - p!.done) / rate)}</> : " "}
         </p>
       </div>
     );
@@ -389,37 +391,37 @@ export default function Setup() {
     pane = (
       <div className="pane ready" key="ready">
         <span className="done-mark"><span className="ring" /><span className="ring r2" /><span className="kd-inst-done"><K.Icon name="check" size={30} strokeWidth={2.2} /></span></span>
-        <h1 className="kd-inst-title"><Rise text={updating ? "Up to date" : "Ready to play"} delay={250} /></h1>
-        <p className="kd-inst-text">{updating ? `Kanade ${info.version} is installed.` : "Kanade is installed."} {info.quick ? (info.stay ? "Open it now, or close this window." : "This window closes in a moment.") : "That chord was its piano, so your sound works."}</p>
-        {!info.quick && <K.Toggle label="Open Kanade now" checked={launch} onChange={setLaunch} />}
+        <h1 className="kd-inst-title"><Rise text={updating ? say("Up to date") : say("Ready to play")} delay={250} /></h1>
+        <p className="kd-inst-text">{updating ? say("Kanade {version} is installed.", { version: info.version }) : say("Kanade is installed.")} {info.quick ? (info.stay ? say("Open it now, or close this window.") : say("This window closes in a moment.")) : say("That chord was its piano, so your sound works.")}</p>
+        {!info.quick && <K.Toggle label={say("Open Kanade now")} checked={launch} onChange={setLaunch} />}
         <div className="actions">
-          {info.quick && info.stay && <K.Button variant="ghost" size="lg" onClick={() => api.close()}>Close</K.Button>}
-          {(!info.quick || info.stay) && <K.Button variant="primary" size="lg" onClick={finish} autoFocus>{launch ? "Open Kanade" : "Finish"}</K.Button>}
+          {info.quick && info.stay && <K.Button variant="ghost" size="lg" onClick={() => api.close()}>{say("Close")}</K.Button>}
+          {(!info.quick || info.stay) && <K.Button variant="primary" size="lg" onClick={finish} autoFocus>{launch ? say("Open Kanade") : say("Finish")}</K.Button>}
         </div>
       </div>
     );
   } else if (stage === "confirm") {
     pane = (
       <div className="pane" key="confirm">
-        <h1 className="kd-inst-title">Uninstall Kanade?</h1>
-        <p className="kd-inst-text">This removes Kanade and its pianos from <span className="kd-mono">{info.defaultDir}</span>. Your MIDI files are never touched.</p>
+        <h1 className="kd-inst-title">{say("Uninstall Kanade?")}</h1>
+        <p className="kd-inst-text"><Rich text="This removes Kanade and its pianos from {folder}. Your MIDI files are never touched." folder={<span className="kd-mono">{info.defaultDir}</span>} /></p>
         {info.hasUserData && (
-          <K.Toggle label="Keep my settings and progress" description="Favourites, practice progress and library folders stay, ready if you reinstall." checked={keepData} onChange={setKeepData} />
+          <K.Toggle label={say("Keep my settings and progress")} description={say("Favourites, practice progress and library folders stay, ready if you reinstall.")} checked={keepData} onChange={setKeepData} />
         )}
         <div className="actions">
           <span className="grow" />
-          <K.Button variant="ghost" onClick={() => api.close()}>Cancel</K.Button>
-          <K.Button variant="royal" onClick={next}>Uninstall</K.Button>
+          <K.Button variant="ghost" onClick={() => api.close()}>{say("Cancel")}</K.Button>
+          <K.Button variant="royal" onClick={next}>{say("Uninstall")}</K.Button>
         </div>
       </div>
     );
   } else if (stage === "removed") {
     pane = (
       <div className="pane ready" key="removed">
-        <h1 className="kd-inst-title"><Rise text="Until next time" delay={150} /></h1>
-        <p className="kd-inst-text">Kanade has been removed{keepData && info.hasUserData ? "; your settings and progress are kept" : ""}. {left ?? "Thank you for playing."}</p>
+        <h1 className="kd-inst-title"><Rise text={say("Until next time")} delay={150} /></h1>
+        <p className="kd-inst-text">{keepData && info.hasUserData ? say("Kanade has been removed; your settings and progress are kept.") : say("Kanade has been removed.")} {left ?? say("Thank you for playing.")}</p>
         <div className="actions">
-          <K.Button variant="primary" onClick={finish} autoFocus>Close</K.Button>
+          <K.Button variant="primary" onClick={finish} autoFocus>{say("Close")}</K.Button>
         </div>
       </div>
     );
@@ -427,12 +429,12 @@ export default function Setup() {
     pane = (
       <div className="pane" key="failed">
         <span className="fail-mark"><K.Icon name="warn" size={26} /></span>
-        <h1 className="kd-inst-title">That didn't work</h1>
+        <h1 className="kd-inst-title">{say("That didn't work")}</h1>
         <p className="kd-inst-text">{error}</p>
         <div className="actions">
           <span className="grow" />
-          <K.Button variant="ghost" onClick={prev}>Back</K.Button>
-          <K.Button variant="primary" onClick={start}>Try again</K.Button>
+          <K.Button variant="ghost" onClick={prev}>{say("Back")}</K.Button>
+          <K.Button variant="primary" onClick={start}>{say("Try again")}</K.Button>
         </div>
       </div>
     );
@@ -444,13 +446,13 @@ export default function Setup() {
       <Art tempo={tempo} direction={uninstalling ? "rise" : "fall"} sweep={sweep} chord={chord} quiet={chord.length > 0} burst={burst} theme={theme}>
         <span className="mark" aria-hidden>奏</span>
         <div className="name"><Rise text={title} delay={180} /></div>
-        <div className="tag">Every note, beautifully played.</div>
-        <div className="ver kd-mono">{info ? `${uninstalling ? "Uninstall" : "Setup"} · ${info.version}` : " "}</div>
+        <div className="tag">{say("Every note, beautifully played.")}</div>
+        <div className="ver kd-mono">{info ? `${uninstalling ? say("Uninstall||noun") : say("Setup||the program")} · ${info.version}` : " "}</div>
       </Art>
       <main className="main">
         <div className="titlebar" data-tauri-drag-region>
-          <button type="button" className="tb" aria-label="Minimise" onClick={() => api.minimize()}><svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" strokeWidth="1.2" /></svg></button>
-          <button type="button" className="tb tb-close" aria-label="Close" disabled={busy} title={busy ? "Setup is working; it'll be done soon" : undefined} onClick={() => api.close()}>
+          <button type="button" className="tb" aria-label={say("Minimise")} onClick={() => api.minimize()}><svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 5h8" stroke="currentColor" strokeWidth="1.2" /></svg></button>
+          <button type="button" className="tb tb-close" aria-label={say("Close")} disabled={busy} title={busy ? say("Setup is working; it'll be done soon") : undefined} onClick={() => api.close()}>
             <svg width="10" height="10" viewBox="0 0 10 10"><path d="M1 1l8 8M9 1l-8 8" stroke="currentColor" strokeWidth="1.2" /></svg>
           </button>
         </div>
