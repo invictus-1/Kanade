@@ -124,8 +124,43 @@ struct PackRecord {
     files: Vec<String>,
 }
 
+/// The install record, if there is one. A file that is there and can't be read (a scanner or a backup holds it) is an
+/// error: taken for none, an update would forget the shortcuts, the old files and the pianos already here.
+fn record(dir: &Path) -> std::io::Result<Option<Manifest>> {
+    let mut tries = 0;
+    loop {
+        match fs::read(dir.join(MANIFEST)) {
+            Ok(b) => return Ok(serde_json::from_slice(&b).ok()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) if tries == 10 => return Err(e),
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+        tries += 1;
+    }
+}
+
 fn read_manifest(dir: &Path) -> Option<Manifest> {
-    serde_json::from_slice(&fs::read(dir.join(MANIFEST)).ok()?).ok()
+    record(dir).ok().flatten()
+}
+
+#[test]
+fn a_held_install_record_is_not_a_missing_one() {
+    let dir = std::env::temp_dir().join(format!("kanade-record-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    assert!(record(&dir).unwrap().is_none());
+    write_manifest(&dir, &Manifest { version: "1".into(), ..Default::default() }).unwrap();
+    let held = File::open(dir.join(MANIFEST)).unwrap();
+    held.lock().unwrap();
+    assert!(record(&dir).is_err());
+    // Let go of a moment later, it's read all the same.
+    std::thread::scope(|s| {
+        s.spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            drop(held);
+        });
+        assert_eq!(read_manifest(&dir).unwrap().version, "1");
+    });
+    fs::remove_dir_all(&dir).unwrap();
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
@@ -392,7 +427,7 @@ fn run_install(app: &AppHandle, setup: &Setup, opts: &InstallOptions) -> Result<
     let local = payload.total();
     // Progress counts bytes copied plus bytes downloaded.
     let total = local + payload.download();
-    let old = read_manifest(&dir);
+    let old = record(&dir).map_err(|e| format!("Couldn't read Kanade's install record: {e}"))?;
     if old.as_ref().is_some_and(|m| first_link(&dir, m).is_some()) || payload.items.iter().any(|item| {
         payload::inside(&dir, &item.path).is_none_or(|p| blocked_component(&dir, &p).is_some())
     }) {
