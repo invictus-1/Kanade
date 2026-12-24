@@ -15,6 +15,8 @@ mod watch;
 mod update;
 #[cfg(windows)]
 mod window;
+#[cfg(windows)]
+mod turn;
 #[cfg(not(windows))]
 mod phone;
 #[cfg(not(windows))]
@@ -597,7 +599,6 @@ fn midi_arg(args: impl Iterator<Item = String>, cwd: Option<&Path>) -> Option<St
 #[cfg(windows)]
 #[link(name = "user32")]
 extern "system" {
-    fn PeekMessageW(msg: *mut std::ffi::c_void, window: *mut std::ffi::c_void, first: u32, last: u32, remove: u32) -> i32;
     fn AllowSetForegroundWindow(process: u32) -> i32;
     fn GetMessageTime() -> i32;
 }
@@ -654,11 +655,10 @@ fn a_start_before_the_close_stays_closed() {
 
 #[cfg(windows)]
 /// Takes in what is already on its way, then lets go of "Kanade is running": a later start opens
-/// its own Kanade.
+/// its own Kanade. Not while one is just looking whether Kanade runs.
 fn stop_taking_starts(app: &tauri::AppHandle) {
-    // MSG is 48 bytes; nothing in it is read. 0: the message stays where it is.
-    let mut msg = [0u64; 6];
-    unsafe { PeekMessageW(msg.as_mut_ptr().cast(), std::ptr::null_mut(), 0, 0, 0) };
+    let _turn = turn::Turn::take(&app.config().identifier);
+    turn::take_in();
     tauri_plugin_single_instance::destroy(app);
 }
 
@@ -796,6 +796,10 @@ pub fn run() {
     if window::refuses() {
         std::process::exit(1);
     }
+    let context = tauri::generate_context!();
+    // Until this copy has handed over or is the running one (turn.rs).
+    #[cfg(windows)]
+    let turn = turn::Turn::take(&context.config().identifier);
     let builder = tauri::Builder::default();
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry>::new("own-page").on_navigation(|_, url| own_page(url)).build());
@@ -804,7 +808,9 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_single_instance::init(second_instance));
     builder
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
+        .setup(move |app| {
+            #[cfg(windows)]
+            drop(turn);
             // First, so whatever fails from here on is noted.
             let crashed = app.path().app_local_data_dir().is_ok_and(|d| problems::start(&d.join("Problems")));
             // Right after its processes were ended, WebView2 can refuse a window for some seconds.
@@ -903,7 +909,7 @@ pub fn run() {
             window::set_fullscreen,
             window::set_title_bar
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while running Kanade")
         .run(|_app, event| {
             // Closing for an update doesn't pass through the window's close button.

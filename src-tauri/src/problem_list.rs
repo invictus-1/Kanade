@@ -5,7 +5,7 @@ pub const APP: &str = "Kanade";
 
 /// The app's own source files, the only names an entry may give as its place. A test compares them
 /// with the folders in `SOURCES`.
-pub const FILES: &[&str] = &["difficulty.rs", "dsp.rs", "fast_cores.rs", "lib.rs", "library.rs", "main.rs", "midi.rs", "midi_input.rs", "phone.rs", "player.rs", "problem_list.rs", "problems.rs", "problems_test.rs", "quick_path.rs", "render.rs", "sequencer.rs", "sfizz.rs", "update.rs", "watch.rs", "window.rs"];
+pub const FILES: &[&str] = &["difficulty.rs", "dsp.rs", "fast_cores.rs", "lib.rs", "library.rs", "main.rs", "midi.rs", "midi_input.rs", "phone.rs", "player.rs", "problem_list.rs", "problems.rs", "problems_test.rs", "quick_path.rs", "render.rs", "sequencer.rs", "sfizz.rs", "turn.rs", "update.rs", "watch.rs", "window.rs"];
 #[cfg(test)]
 pub const SOURCES: &[&str] = &["src", "../engine/src"];
 
