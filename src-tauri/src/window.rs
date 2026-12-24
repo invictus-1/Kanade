@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::problem_list::Problem;
 use crate::problems;
 use std::ffi::c_void;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, WebviewWindow, Window, WindowEvent};
@@ -29,11 +30,14 @@ pub struct Saved {
     pub minimized: bool,
     pub screen: Option<String>,
     pub fullscreen: bool,
+    /// The file is there but couldn't be read: this isn't what was remembered, and it's never written over that.
+    #[serde(skip)]
+    unread: bool,
 }
 
 impl Default for Saved {
     fn default() -> Self {
-        Saved { remember: true, rect: None, maximized: false, minimized: false, screen: None, fullscreen: false }
+        Saved { remember: true, rect: None, maximized: false, minimized: false, screen: None, fullscreen: false, unread: false }
     }
 }
 
@@ -46,8 +50,30 @@ fn file<R: Runtime>(app: &AppHandle<R>) -> Option<PathBuf> {
     app.path().app_config_dir().ok().map(|d| d.join("window.json"))
 }
 
-fn load<R: Runtime>(app: &AppHandle<R>) -> Saved {
-    file(app).and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+/// What was remembered. A file that can't be read (a scanner or a backup holds it) is an error, not a first start.
+fn load(path: &Path) -> std::io::Result<Saved> {
+    let mut tries = 0;
+    loop {
+        match std::fs::read(path) {
+            Ok(b) => return Ok(serde_json::from_slice(&b).unwrap_or_default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Saved::default()),
+            Err(e) if tries == 10 => return Err(e),
+            Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+        }
+        tries += 1;
+    }
+}
+
+/// The state to begin with. What couldn't be read is left alone.
+fn start(path: &Path) -> Saved {
+    load(path).unwrap_or_else(|_| Saved { unread: true, ..Default::default() })
+}
+
+/// The setting. If the file couldn't be read at the start, it's asked again, so only the setting changes in it.
+fn choose(path: &Path, s: &mut Saved, remember: bool) -> std::io::Result<()> {
+    let again = if s.unread { load(path).map(|was| *s = was) } else { Ok(()) };
+    s.remember = remember;
+    again
 }
 
 fn write<R: Runtime>(app: &AppHandle<R>, s: &Saved) {
@@ -58,8 +84,12 @@ fn write<R: Runtime>(app: &AppHandle<R>, s: &Saved) {
     }
 }
 
-/// Only if it is another state than the file has. Beside it first: Windows may end Kanade in the middle.
+/// Only if it is another state than the file has. Beside it first, and onto the disk: Windows may end Kanade in
+/// the middle, or the power may go.
 fn keep(path: &Path, s: &Saved) -> std::io::Result<()> {
+    if s.unread {
+        return Ok(());
+    }
     let json = serde_json::to_vec_pretty(s)?;
     if std::fs::read(path).is_ok_and(|was| was == json) {
         return Ok(());
@@ -68,7 +98,12 @@ fn keep(path: &Path, s: &Saved) -> std::io::Result<()> {
         std::fs::create_dir_all(dir)?;
     }
     let new = path.with_extension("json.new");
-    std::fs::write(&new, json).and_then(|()| std::fs::rename(&new, path)).inspect_err(|_| {
+    let put = || {
+        let mut f = std::fs::File::create(&new)?;
+        f.write_all(&json)?;
+        f.sync_all()
+    };
+    put().and_then(|()| std::fs::rename(&new, path)).inspect_err(|_| {
         let _ = std::fs::remove_file(&new);
     })
 }
@@ -205,7 +240,7 @@ pub fn restore<R: Runtime>(window: &WebviewWindow<R>) {
         keep_title_bar(hwnd.0);
     }
     let app = window.app_handle();
-    let saved = load(app);
+    let saved = file(app).map(|f| start(&f)).unwrap_or_default();
     *app.state::<WindowMemory>().0.lock().unwrap() = saved.clone();
     let own = app.clone();
     let _ = AT_SHUTDOWN.set(Box::new(move || save(&own)));
@@ -374,7 +409,11 @@ pub fn window_prefs(window: WebviewWindow) -> WindowPrefs {
 
 #[tauri::command]
 pub fn set_remember_window(app: AppHandle, remember: bool) {
-    app.state::<WindowMemory>().0.lock().unwrap().remember = remember;
+    if let Some(f) = file(&app) {
+        if let Err(e) = choose(&f, &mut app.state::<WindowMemory>().0.lock().unwrap(), remember) {
+            problems::note(Problem::SettingsSave, &e);
+        }
+    }
     save(&app);
 }
 
@@ -431,6 +470,31 @@ mod tests {
         protect(false);
         keep(&path, &state).unwrap();
         assert_eq!(back(), state.rect);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_can_not_be_read_is_not_written_over() {
+        let dir = std::env::temp_dir().join(format!("kanade-window-held-{}", std::process::id()));
+        let path = dir.join("window.json");
+        assert!(!load(&path).unwrap().unread, "a first start");
+        let rect = Some(Rect { x: 10, y: 20, width: 1320, height: 860 });
+        keep(&path, &Saved { remember: false, rect, ..Default::default() }).unwrap();
+        let was = std::fs::read(&path).unwrap();
+        let held = std::fs::File::open(&path).unwrap();
+        held.lock().unwrap();
+        let mut state = start(&path);
+        assert!(state.unread);
+        assert!(choose(&path, &mut state, true).is_err() && state.unread);
+        drop(held);
+        // Readable again: the window's place of this start still isn't what was remembered.
+        keep(&path, &state).unwrap();
+        assert!(std::fs::read(&path).unwrap() == was);
+        // A choice in Settings changes only itself.
+        choose(&path, &mut state, true).unwrap();
+        keep(&path, &state).unwrap();
+        let now = load(&path).unwrap();
+        assert!(now.remember && now.rect == rect);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
