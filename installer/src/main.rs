@@ -226,6 +226,33 @@ fn uninstall_dir() -> Option<PathBuf> {
     system::existing_install().map(|(d, _)| d).or_else(|| std::env::current_exe().ok()?.parent().map(Path::to_path_buf)).filter(|d| d.join(MANIFEST).is_file())
 }
 
+/// Whether the install in `dir` has a shortcut on the desktop and one in the start menu. Without a record that can be
+/// read, the folders themselves are asked: an update that took "can't tell" for "none" would take the shortcuts away.
+fn shortcuts(dir: &Path, desktop: Option<&Path>, start_menu: Option<&Path>) -> (bool, bool) {
+    let there = |folder: Option<&Path>| folder.is_some_and(|f| f.join("Kanade.lnk").is_file());
+    read_manifest(dir).map_or_else(|| (there(desktop), there(start_menu)), |m| (m.desktop.is_some(), m.start_menu.is_some()))
+}
+
+#[test]
+fn an_update_keeps_the_shortcuts_when_the_record_is_shut() {
+    let dir = std::env::temp_dir().join(format!("kanade-shortcuts-{}", std::process::id()));
+    let (desktop, menu) = (dir.join("desktop"), dir.join("menu"));
+    for d in [&desktop, &menu] {
+        fs::create_dir_all(d).unwrap();
+    }
+    fs::write(desktop.join("Kanade.lnk"), "x").unwrap();
+    let asked = || shortcuts(&dir, Some(&desktop), Some(&menu));
+    write_manifest(&dir, &Manifest { start_menu: Some(menu.join("Kanade.lnk")), ..Default::default() }).unwrap();
+    assert_eq!(asked(), (false, true), "what the record says");
+    let held = File::open(dir.join(MANIFEST)).unwrap();
+    held.lock().unwrap();
+    assert_eq!(asked(), (true, false), "what is there");
+    drop(held);
+    fs::write(dir.join(MANIFEST), "{ damaged").unwrap();
+    assert_eq!(asked(), (true, false));
+    fs::remove_dir_all(&dir).unwrap();
+}
+
 #[tauri::command]
 fn setup_info(app: AppHandle, state: State<Setup>) -> SetupInfo {
     let existing = system::existing_install();
@@ -252,8 +279,9 @@ fn setup_info(app: AppHandle, state: State<Setup>) -> SetupInfo {
         quick: state.quick && state.mode == Mode::Install && existing.is_some() && payload.is_some(),
         stay: state.stay,
         existing: existing.map(|(dir, version)| {
-            let manifest = read_manifest(&dir).unwrap_or_default();
-            Existing { dir: dir.display().to_string(), version, desktop: manifest.desktop.is_some(), start_menu: manifest.start_menu.is_some(), associate: system::is_associated() }
+            let paths = app.path();
+            let (desktop, start_menu) = shortcuts(&dir, paths.desktop_dir().ok().as_deref(), start_menu_dir(&app).as_deref());
+            Existing { dir: dir.display().to_string(), version, desktop, start_menu, associate: system::is_associated() }
         }),
         has_user_data: local_data(&app).join(APP_ID).is_dir(),
     }
@@ -815,7 +843,7 @@ fn run_uninstall(app: &AppHandle, setup: &Setup, keep_data: bool) -> Result<Opti
         return Err("Nothing was removed. Check the link or unreadable path in the install folder.".into());
     }
     check_not_running(&dir)?;
-    let manifest = read_manifest(&dir).ok_or("Kanade's install record is missing, so nothing was removed.")?;
+    let manifest = record(&dir).map_err(|e| format!("Couldn't read Kanade's install record: {e}"))?.ok_or("Kanade's install record is missing, so nothing was removed.")?;
     let me = std::env::current_exe().ok();
     let admin = unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() } != 0;
 
