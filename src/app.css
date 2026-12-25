@@ -85,7 +85,7 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .home-recent-row { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .recent-card { display: flex; flex-direction: column; gap: 2px; width: 188px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--surface) 75%, transparent); backdrop-filter: blur(6px); cursor: pointer; text-align: left; animation: kd-rise-in 600ms var(--ease-glide) both; transition: border-color var(--dur-quick) var(--ease-quick), transform var(--dur-smooth) var(--ease-spring); }
 .recent-card:hover { border-color: var(--gold); transform: translateY(-2px); }
-.recent-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.recent-title { max-width: 100%; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .recent-meta { align-self: stretch; display: flex; gap: 8px; font-size: 12px; min-width: 0; }
 .recent-sub { color: var(--ink-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .home-foot { position: relative; z-index: 1; display: flex; gap: var(--space-5); padding: var(--space-4) clamp(40px, 8vw, 128px); font-size: 12px; animation: kd-fade-in 1000ms 600ms both; }

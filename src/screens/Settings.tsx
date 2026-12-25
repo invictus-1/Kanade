@@ -238,7 +238,8 @@ function SoundSection({ settings, update, piano, audio, midi, onMidi }: Pick<Pro
           <K.Slider label={t("Volume")} value={settings.volume} min={0} max={100} onChange={(v: number) => update({ volume: v })} format={(v: number) => (v <= 0 ? t("Muted") : t("{n} dB", { n: decimal(((v - 80) / 80) * 40) }))} />
         </div>
         <dl className="stats set-stats">
-          <div className="wide"><dt>{t("Device")}</dt><dd>{audio?.available ? audio.device : t("Unavailable")}</dd></div>
+          {/* A phone only calls it "Default Device", in English whatever the language; the note below says it better. */}
+          {isPhone && audio?.available ? null : <div className="wide"><dt>{t("Device")}</dt><dd>{audio?.available ? audio.device : t("Unavailable")}</dd></div>}
           <div><dt>{t("Sample rate")}</dt><dd className="kd-mono">{audio?.available ? t("{n} kHz", { n: decimal(audio.sampleRate / 1000) }) : "–"}</dd></div>
           <div><dt>{t("Limiter")}</dt><dd>{t("On, {level} dBFS", { level: "−" + decimal(0.3) })}</dd></div>
         </dl>
