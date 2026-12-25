@@ -35,6 +35,7 @@ Kanade (奏, "to play music" in Japanese) turns any MIDI file into a piano lesso
 - 📊 **Knows how hard a song is before you start.** Every song is rated from Beginner to Virtuoso on seven things pianists actually struggle with.
 - ⌨️ **No MIDI keyboard? No problem.** Practise on your computer keyboard, or just watch and listen.
 - 🎨 **Looks the part.** Five themes, glowing key effects and adjustable note names, in a window that remembers how you left it.
+- 🌏 **English, Deutsch, Español, Русский, 中文, 日本語 and 한국어.** In the language of Windows, or the one you choose in Settings.
 
 ## Practise with your MIDI keyboard
 
