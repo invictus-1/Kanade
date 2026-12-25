@@ -125,7 +125,7 @@
   "Download Kanade from its GitHub page.": "Загрузите Kanade с его страницы на GitHub.",
   "Downloading at {size}/s": "Загрузка: {size}/с",
   "Downloading {done} of {total} MB…": "Загружено {done} из {total} МБ…",
-  "Drag to resize · double-click to reset": "Перетащите, чтобы изменить ширину · двойной щелчок вернёт прежнюю",
+  "Drag to resize · double-click to reset": "Перетащите, чтобы изменить ширину · двойной щелчок вернёт исходную",
   "Drop a .mid or .midi file.": "Перетащите сюда файл .mid или .midi.",
   "Drop to play": "Отпустите, чтобы играть",
   "Easiest first": "Сначала простые",
@@ -405,14 +405,14 @@
   "Remove from favourites": "Убрать из избранного",
   "Remove from Kanade": "Убрать из Kanade",
   "Remove Kanade's {n} copies?": [
-    "Убрать копию Kanade?",
-    "Убрать {n} копии Kanade?",
-    "Убрать {n} копий Kanade?"
+    "Убрать из Kanade {n} копию?",
+    "Убрать из Kanade {n} копии?",
+    "Убрать из Kanade {n} копий?"
   ],
   "Remove them": [
-    "Убрать его",
-    "Убрать их",
-    "Убрать их"
+    "Убрать",
+    "Убрать",
+    "Убрать"
   ],
   "Remove {folder}": "Убрать {folder}",
   "Remove {n} songs?": [
@@ -572,9 +572,9 @@
   "This removes Kanade and its pianos from {folder}. Your MIDI files are never touched.": "Kanade и его рояли будут удалены из {folder}. Ваши MIDI-файлы никогда не затрагиваются.",
   "This window closes in a moment.": "Это окно сейчас закроется.",
   "Those songs are already here": [
-    "Эта пьеса уже здесь",
-    "Эти пьесы уже здесь",
-    "Эти пьесы уже здесь"
+    "Уже в библиотеке",
+    "Уже в библиотеке",
+    "Уже в библиотеке"
   ],
   "Those were left out.": "Они пропущены.",
   "Tidying up…": "Наводим порядок…",
@@ -695,7 +695,7 @@
     "{n} файлов — не MIDI"
   ],
   "{n} files couldn't be used: {names}": [
-    "Один файл не удалось использовать: {names}",
+    "Не удалось использовать {n} файл: {names}",
     "Не удалось использовать {n} файла: {names}",
     "Не удалось использовать {n} файлов: {names}"
   ],
