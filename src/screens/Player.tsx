@@ -557,8 +557,8 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, ru
         <div className="topbar-song">
           <div className="song-title" role="heading" aria-level={1} tabIndex={-1}>{song.title}</div>
           <div className="song-sub kd-muted">
-            {song.subtitle ? <span className="song-subtitle">{song.subtitle}</span> : null}{" "}
-            <span className={`lvl lvl-${d.level}`}>{LEVELS[d.level]}</span>{" "}
+            {song.subtitle ? <span className="song-subtitle">{song.subtitle}</span> : null}<i className="apart"> </i>
+            <span className={`lvl lvl-${d.level}`}>{LEVELS[d.level]}</span><i className="apart"> </i>
             <span>{say("{n} BPM", { n: Math.round(song.bpm * speed) })} · {tn("{n} notes", song.noteCount, { one: "{n} note" })} · {fmtTime(song.duration)}</span>
           </div>
         </div>
@@ -765,11 +765,11 @@ function StatusLine({ lv, audio, midiDevice, credit }: { lv: PlayerLive; audio: 
     <div className="statusline kd-mono kd-muted">
       {audio?.available ? (
         <>
-          <span>{audio.device}</span>{" "}
-          <span>{say("{n} kHz", { n: decimal(audio.sampleRate / 1000) })}</span>{" "}
-          {latencyMs != null ? <span className={latencyMs < 12 ? "kd-good" : latencyMs > 25 ? "warn" : ""}>{say("{ms} ms buffer", { ms: decimal(latencyMs) })}</span> : null}{" "}
-          <span>{tn("{n} voices", voices, { one: "{n} voice" })}</span>{" "}
-          <span className={midiDevice ? "kd-good" : ""}>{midiDevice ? `MIDI: ${midiDevice}` : say("No MIDI keyboard")}</span>{" "}
+          <span>{audio.device}</span><i className="apart"> </i>
+          <span>{say("{n} kHz", { n: decimal(audio.sampleRate / 1000) })}</span><i className="apart"> </i>
+          {latencyMs != null ? <span className={latencyMs < 12 ? "kd-good" : latencyMs > 25 ? "warn" : ""}>{say("{ms} ms buffer", { ms: decimal(latencyMs) })}</span> : null}<i className="apart"> </i>
+          <span>{tn("{n} voices", voices, { one: "{n} voice" })}</span><i className="apart"> </i>
+          <span className={midiDevice ? "kd-good" : ""}>{midiDevice ? `MIDI: ${midiDevice}` : say("No MIDI keyboard")}</span><i className="apart"> </i>
           {credit ? <span className="credit">{credit}</span> : null}
         </>
       ) : (

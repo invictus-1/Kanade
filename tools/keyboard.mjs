@@ -48,12 +48,25 @@ check("the arrow keys take the keyboard along", await soon(() => js(`document.ac
 await key("ArrowUp");
 check("and back", await soon(() => js(`document.activeElement === ${lit} && ${lit} === document.querySelector(".home-item")`), 3000), await at());
 
-// Another screen: its title has the keyboard, without an outline. Side by side is a gap for the eye only, so words need a space too.
+// Another screen: its title has the keyboard, without an outline.
 const title = (name) => soon(() => js(`!document.querySelector(".is-leaving") && document.activeElement.matches("h1, .song-title") && getComputedStyle(document.activeElement).outlineStyle === "none" && document.activeElement.textContent === ${JSON.stringify(name)}`), 5000);
-const stuck = () => js(`[...document.querySelectorAll(".shell *")].filter((e) => /flex|grid/.test(getComputedStyle(e).display) && !e.closest("[aria-hidden], svg")).flatMap((e) => [...e.childNodes].filter((n, i, all) => {
-  const next = all[i + 1], words = (x) => x?.nodeType === 1 && x.matches("span, b") && !x.matches("[aria-hidden], .kd-num") && x.textContent.trim();
-  return words(n) && words(next); }).map((n) => n.textContent + "|" + n.nextSibling.textContent))`);
-const apart = async (where) => { const all = await stuck(); check("words stay apart: " + where, !all.length, all.join("; ")); };
+// Side by side in a flex box is a gap for the eye only, and a plain space between them never reaches a screen reader: it
+// says "Today1". What it is given is asked here: the pieces of text in each button and switch, and the line under a song's title.
+const stuck = async () => {
+  const { nodes } = (await send("Accessibility.getFullAXTree")).result, by = new Map(nodes.map((n) => [n.nodeId, n]));
+  const texts = (n) => (n.role?.value === "StaticText" ? [n.name.value] : (n.childIds ?? []).flatMap((c) => texts(by.get(c)))), found = [];
+  for (const n of nodes) if (["button", "LabelText"].includes(n.role?.value)) texts(n).forEach((t, i, all) => { if (i && /[\p{L}\p{N}%]$/u.test(all[i - 1]) && /^[\p{L}\p{N}]/u.test(t)) found.push(all[i - 1] + "|" + t); });
+  return [...found, ...await js(`[...document.querySelectorAll(".song-sub, .row-sub, .statusline, .folder-row-text, .credits li")].flatMap((e) => [...e.children].filter((c) => c.textContent.trim() && c.nextElementSibling?.textContent.trim()).map((c) => c.textContent + "|" + c.nextElementSibling.textContent))`)];
+};
+// And they take no room: without them every single thing is where it was.
+const places = () => js(`JSON.stringify([...document.querySelectorAll(".shell *:not(.apart)")].filter((e) => !e.closest("svg, [aria-hidden], .home-stage")).map((e) => [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight]))`);
+const apart = async (where) => {
+  const all = await stuck(); check("words stay apart: " + where, !all.length, all.join("; "));
+  await sleep(700); const before = await places();
+  await js(`document.head.insertAdjacentHTML("beforeend", "<style id=bare>.apart { display: none }</style>")`); const bare = await places(); await js(`document.querySelector("#bare").remove()`);
+  const a = JSON.parse(before), b = JSON.parse(bare), moved = a.filter((x, i) => String(x) !== String(b[i]));
+  check("and nothing moves for it: " + where, a.length === b.length && !moved.length, `${moved.length} of ${a.length}: ${JSON.stringify(moved.slice(0, 3))}`);
+};
 await apart("main menu");
 await js(`document.querySelectorAll(".home-item")[0].focus()`); await key("Enter");
 check("the library is said", await title("Library"), await at());
