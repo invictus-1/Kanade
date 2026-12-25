@@ -212,7 +212,7 @@
   "Kanade opens the way you left it: full screen, maximised, or the same size and place.": "Kanade 会以你上次离开时的样子打开：全屏、最大化，或相同的大小和位置。",
   "Kanade plays .mid, .midi and .kar files. It keeps its own copies, so the originals stay where they are, and removing a song from Kanade doesn't touch them. Other apps can also open a song with Kanade, or share it here.": "Kanade 可以播放 .mid、.midi 和 .kar 文件。它会保存自己的副本，原文件留在原处，从 Kanade 中移除曲子不会影响它们。其他应用也可以用 Kanade 打开曲子，或分享到这里。",
   "Kanade plays through Windows' default output device. Device choice and exclusive mode are on the way.": "Kanade 通过 Windows 的默认输出设备播放。设备选择和独占模式即将推出。",
-  "Kanade ran into a problem it couldn't get past. Reloading usually sorts it out. If it keeps happening, resetting clears Kanade's settings, favourites and progress; your MIDI files and pianos aren't touched.": "Kanade 遇到了无法继续的问题。重新加载通常可以解决。如果反复出现，重置会清除 Kanade 的设置、收藏和进度；你的 MIDI 文件和钢琴不受影响。",
+  "Kanade ran into a problem it couldn't get past. Reloading usually sorts it out. If it keeps happening, resetting clears Kanade's settings, favourites and progress; your MIDI files and pianos aren't touched.": "Kanade 遇到了无法继续的问题。重新加载通常可以解决。如果反复出现，可以重置：这会清除 Kanade 的设置、收藏和进度；你的 MIDI 文件和钢琴不受影响。",
   "Kanade reads every .mid, .midi and .kar file in these folders and their subfolders. New and changed files show up by themselves.": "Kanade 会读取这些文件夹及其子文件夹中的所有 .mid、.midi 和 .kar 文件。新增和更改的文件会自动出现。",
   "Kanade Setup": "Kanade 安装程序",
   "Kanade stands on generous open work.": "Kanade 建立在许多慷慨开放的成果之上。",
@@ -734,7 +734,7 @@
   "{size} needed, with both grand pianos": "需要 {size}，包括两台三角钢琴",
   "{size}/s": "{size}/秒",
   "© 2026 invictus-1. Kanade is free software under the GPLv3 with additional terms, and comes without any warranty. The full texts are below. If you paid someone for Kanade, the money didn't go to the people who made it.": "© 2026 invictus-1. Kanade 是自由软件，依据附带附加条款的 GPLv3 发布，不提供任何担保。完整文本见下方。如果你为 Kanade 付过钱，这笔钱并没有到制作者手中。",
-  "© 2026 invictus-1. Kanade is free software under the GPLv3 with additional terms, and comes without any warranty. The full texts are in the licences folder where Kanade is installed. If you paid someone for Kanade, the money didn't go to the people who made it.": "© 2026 invictus-1. Kanade 是自由软件，依据附带附加条款的 GPLv3 发布，不提供任何担保。完整文本在 Kanade 安装位置的许可证文件夹 (licenses) 中。如果你为 Kanade 付过钱，这笔钱并没有到制作者手中。",
+  "© 2026 invictus-1. Kanade is free software under the GPLv3 with additional terms, and comes without any warranty. The full texts are in the licences folder where Kanade is installed. If you paid someone for Kanade, the money didn't go to the people who made it.": "© 2026 invictus-1. Kanade 是自由软件，依据附带附加条款的 GPLv3 发布，不提供任何担保。完整文本在 Kanade 安装位置的许可证文件夹 (licences) 中。如果你为 Kanade 付过钱，这笔钱并没有到制作者手中。",
   "♭ only": "仅 ♭",
   "♯ and ♭": "♯ 和 ♭",
   "♯ only": "仅 ♯"

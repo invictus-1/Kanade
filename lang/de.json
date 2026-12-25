@@ -212,7 +212,7 @@
   "Kanade opens the way you left it: full screen, maximised, or the same size and place.": "Kanade öffnet sich so, wie du es verlassen hast: im Vollbild, maximiert oder mit derselben Größe am selben Platz.",
   "Kanade plays .mid, .midi and .kar files. It keeps its own copies, so the originals stay where they are, and removing a song from Kanade doesn't touch them. Other apps can also open a song with Kanade, or share it here.": "Kanade spielt .mid-, .midi- und .kar-Dateien. Es behält eigene Kopien: Die Originale bleiben, wo sie sind, und ein Stück aus Kanade zu entfernen ändert an ihnen nichts. Andere Apps können ein Stück auch mit Kanade öffnen oder hierher teilen.",
   "Kanade plays through Windows' default output device. Device choice and exclusive mode are on the way.": "Kanade spielt über das Standardausgabegerät von Windows. Geräteauswahl und exklusiver Modus kommen noch.",
-  "Kanade ran into a problem it couldn't get past. Reloading usually sorts it out. If it keeps happening, resetting clears Kanade's settings, favourites and progress; your MIDI files and pianos aren't touched.": "Kanade ist auf ein Problem gestoßen, an dem es nicht vorbeikam. Neu laden hilft meistens. Passiert es immer wieder, löscht das Zurücksetzen Kanades Einstellungen, Favoriten und Fortschritt; deine MIDI-Dateien und Klaviere bleiben unberührt.",
+  "Kanade ran into a problem it couldn't get past. Reloading usually sorts it out. If it keeps happening, resetting clears Kanade's settings, favourites and progress; your MIDI files and pianos aren't touched.": "Kanade ist auf ein Problem gestoßen, an dem es nicht vorbeikam. Neu laden hilft meistens. Passiert es immer wieder, hilft das Zurücksetzen: Es löscht Kanades Einstellungen, Favoriten und deinen Fortschritt; deine MIDI-Dateien und Klaviere bleiben unberührt.",
   "Kanade reads every .mid, .midi and .kar file in these folders and their subfolders. New and changed files show up by themselves.": "Kanade liest jede .mid-, .midi- und .kar-Datei in diesen Ordnern und ihren Unterordnern. Neue und geänderte Dateien erscheinen von selbst.",
   "Kanade Setup": "Kanade-Setup",
   "Kanade stands on generous open work.": "Kanade baut auf großzügiger offener Arbeit auf.",
@@ -576,7 +576,7 @@
     "mal zu Ende gespielt",
     "mal zu Ende gespielt"
   ],
-  "To remove a song, tap it in the library. Removing Kanade from the phone also removes its copies and your progress.": "Um ein Stück zu entfernen, tippe es in der Bibliothek an. Wenn du Kanade vom Handy entfernst, verschwinden auch seine Kopien und dein Fortschritt.",
+  "To remove a song, tap it in the library. Removing Kanade from the phone also removes its copies and your progress.": "Um ein Stück zu entfernen, tippe es in der Bibliothek an. Wenn du Kanade vom Handy entfernst, werden auch seine Kopien und dein Fortschritt gelöscht.",
   "Try again": "Noch einmal versuchen",
   "Try again later. If it stays, download Kanade from its GitHub page.": "Versuch es später noch einmal. Wenn es so bleibt, lade Kanade von seiner GitHub-Seite herunter.",
   "Try again.": "Versuch es noch einmal.",
@@ -760,7 +760,7 @@
   "{size} needed, with both grand pianos": "{size} nötig, mit beiden Flügeln",
   "{size}/s": "{size}/s",
   "© 2026 invictus-1. Kanade is free software under the GPLv3 with additional terms, and comes without any warranty. The full texts are below. If you paid someone for Kanade, the money didn't go to the people who made it.": "© 2026 invictus-1. Kanade ist freie Software unter der GPLv3 mit zusätzlichen Bedingungen und kommt ohne jede Gewährleistung. Die vollständigen Texte stehen unten. Wenn du jemandem Geld für Kanade bezahlt hast, ging es nicht an die Leute, die es gemacht haben.",
-  "© 2026 invictus-1. Kanade is free software under the GPLv3 with additional terms, and comes without any warranty. The full texts are in the licences folder where Kanade is installed. If you paid someone for Kanade, the money didn't go to the people who made it.": "© 2026 invictus-1. Kanade ist freie Software unter der GPLv3 mit zusätzlichen Bedingungen und kommt ohne jede Gewährleistung. Die vollständigen Texte liegen im Lizenzordner („licenses“), dort, wo Kanade installiert ist. Wenn du jemandem Geld für Kanade bezahlt hast, ging es nicht an die Leute, die es gemacht haben.",
+  "© 2026 invictus-1. Kanade is free software under the GPLv3 with additional terms, and comes without any warranty. The full texts are in the licences folder where Kanade is installed. If you paid someone for Kanade, the money didn't go to the people who made it.": "© 2026 invictus-1. Kanade ist freie Software unter der GPLv3 mit zusätzlichen Bedingungen und kommt ohne jede Gewährleistung. Die vollständigen Texte liegen im Lizenzordner („licences“), dort, wo Kanade installiert ist. Wenn du jemandem Geld für Kanade bezahlt hast, ging es nicht an die Leute, die es gemacht haben.",
   "♭ only": "nur ♭",
   "♯ and ♭": "♯ und ♭",
   "♯ only": "nur ♯"

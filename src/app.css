@@ -549,8 +549,8 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
   .is-phone .library .lib-heading { display: none; }
   .is-phone .lib-search { grid-column: 2; grid-row: 1; }
   .is-phone .library .lib-actions { grid-column: 3; }
-  .is-phone .lib-body, .is-phone .set-body { grid-template-columns: 190px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--space-4); }
-  .is-phone .lib-side, .is-phone .set-nav { flex-direction: column; overflow: hidden auto; margin: 0; padding: 0 0 calc(var(--in-b) + 8px); }
+  .is-phone .lib-body, .is-phone .set-body { grid-template-columns: fit-content(250px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--space-4); }
+  .is-phone .lib-side, .is-phone .set-nav { flex-direction: column; overflow: hidden auto; min-width: 190px; box-sizing: border-box; margin: 0; padding: 0 0 calc(var(--in-b) + 8px); }
   .is-phone .lib-side .side-item, .is-phone .set-nav .side-item { width: 100%; border-color: transparent; }
   .is-phone .lib-main-head { flex-direction: row; align-items: center; justify-content: space-between; padding-bottom: 6px; }
   .is-phone .lib-title { font-size: 22px; line-height: 26px; }
