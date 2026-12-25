@@ -75,7 +75,7 @@ kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4p
 .home-item.is-sel .home-item-hint { opacity: 1; transform: none; color: var(--ink-muted); }
 .home-item.is-sel::after { transform: scaleX(1); }
 .home-item.is-quiet .home-item-label { font-size: 28px; line-height: 36px; }
-.home-item:focus-visible { outline: none; }
+.home-item:focus-visible { outline-offset: 6px; border-radius: 2px; }
 /* A newer Kanade is waiting: a small gold dot beside Settings. */
 .upd-dot { display: inline-block; flex: none; width: 8px; height: 8px; margin-left: 8px; border-radius: 50%; background: var(--gold); box-shadow: 0 0 0 3px color-mix(in srgb, var(--gold) 22%, transparent); vertical-align: middle; animation: upd-pulse 2.4s var(--ease-smooth) infinite; }
 .home-item-label .upd-dot { width: 9px; height: 9px; margin-left: 12px; vertical-align: middle; position: relative; top: -0.08em; }

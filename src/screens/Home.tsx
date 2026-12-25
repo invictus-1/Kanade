@@ -40,13 +40,16 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
     ...(isPhone ? [] : [{ id: "quit", label: t("Quit"), hint: "", run: onQuit }]),
   ];
   const [sel, setSel] = useState(0);
+  const menu = useRef<HTMLElement>(null);
+  // The arrow keys take the keyboard along, so Enter opens the line that is lit and a screen reader says it.
+  const go = (i: number) => { setSel(i); menu.current?.querySelectorAll<HTMLElement>(".home-item")[i]?.focus(); };
 
   useEffect(() => {
     if (!active) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return;
-      if (e.code === "ArrowDown") e.preventDefault(), setSel((i) => (i + 1) % items.length);
-      else if (e.code === "ArrowUp") e.preventDefault(), setSel((i) => (i - 1 + items.length) % items.length);
+      if (e.code === "ArrowDown") e.preventDefault(), go((sel + 1) % items.length);
+      else if (e.code === "ArrowUp") e.preventDefault(), go((sel - 1 + items.length) % items.length);
       else if (e.code === "Enter" && !(document.activeElement instanceof HTMLButtonElement)) e.preventDefault(), items[sel]?.run();
     };
     window.addEventListener("keydown", onKey);
@@ -67,7 +70,7 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
           <h1 className="home-name">Kanade</h1>
           <p className="home-tagline">{t("Your MIDI library, played on a real grand piano.")}</p>
         </div>
-        <nav className="home-menu" aria-label={t("Main menu")}>
+        <nav ref={menu} className="home-menu" aria-label={t("Main menu")}>
           {items.map((it, i) => (
             <button
               key={it.id}

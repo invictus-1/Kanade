@@ -894,17 +894,20 @@ function RollHead({ at, duration }: { at: Live<number>; duration: number }) {
 /** A button that asks once more, in its own place, before it does anything. */
 export function Confirm({ label, ask, onYes }: { label: string; ask: string; onYes: () => void }) {
   const [asking, setAsking] = useState(false);
+  // The keyboard goes to "Keep" with the question, and back to the button if it's still there when the question goes.
+  const box = useRef<HTMLDivElement>(null), back = useRef(false);
+  const keep = () => { back.current = !!box.current?.contains(document.activeElement); setAsking(false); };
   useEffect(() => {
     if (!asking) return;
-    const t = setTimeout(() => setAsking(false), 6000);
+    const t = setTimeout(keep, 6000);
     return () => clearTimeout(t);
   }, [asking]);
-  if (!asking) return <K.Button variant="ghost" size="sm" onClick={() => setAsking(true)}>{label}</K.Button>;
+  if (!asking) return <K.Button variant="ghost" size="sm" autoFocus={back.current} onClick={() => setAsking(true)}>{label}</K.Button>;
   return (
-    <div className="confirm">
-      <span>{ask}</span>
+    <div className="confirm" ref={box}>
+      <span role="alert">{ask}</span>
       <K.Button variant="secondary" size="sm" onClick={onYes}>{t("Remove")}</K.Button>
-      <K.Button variant="ghost" size="sm" onClick={() => setAsking(false)}>{t("Keep||don't remove")}</K.Button>
+      <K.Button variant="ghost" size="sm" autoFocus onClick={keep}>{t("Keep||don't remove")}</K.Button>
     </div>
   );
 }
