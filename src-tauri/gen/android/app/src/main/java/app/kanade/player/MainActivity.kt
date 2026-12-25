@@ -31,6 +31,8 @@ class MainActivity : TauriActivity() {
   private var updater: Updater? = null
   private var web: WebView? = null
   @Volatile private var insets = "0,0,0,0"
+  /** The playing screen is open, without the system's bars. */
+  private var staged = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
@@ -78,6 +80,7 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onWebViewCreate(webView: WebView) {
+    OldWebView.tell(this, webView)
     web = webView
     updater = Updater(this, ::tell).also {
       if (it.debug) it.testFeed = intent?.getStringExtra("kanade-update-feed")
@@ -86,7 +89,9 @@ class MainActivity : TauriActivity() {
     webView.addJavascriptInterface(Bridge(), "KanadePhone")
     // The page draws to the edges and leaves room for the camera and the system's bars itself.
     ViewCompat.setOnApplyWindowInsetsListener(webView) { _, all ->
-      val i = all.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+      // Before Android 11, bars that are hidden still count.
+      val gone = staged && Build.VERSION.SDK_INT < 30
+      val i = all.getInsets(WindowInsetsCompat.Type.displayCutout() or if (gone) 0 else WindowInsetsCompat.Type.systemBars())
       val d = resources.displayMetrics.density
       insets = listOf(i.top, i.right, i.bottom, i.left).joinToString(",") { Math.round(it / d).toString() }
       tell(JSONObject().put("kind", "insets").put("insets", insets))
@@ -127,6 +132,8 @@ class MainActivity : TauriActivity() {
       } else {
         bars.show(WindowInsetsCompat.Type.systemBars())
       }
+      staged = on
+      web?.let { ViewCompat.requestApplyInsets(it) }
     }
 
     /** The screen stays on, or goes dark as Android's settings say. */
