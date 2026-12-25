@@ -14,6 +14,8 @@ body {
 }
 button { font: inherit; color: inherit; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* A screen's title has the keyboard only so that a screen reader says it. */
+:is(h1, .song-title):focus { outline: none; }
 kbd { display: inline-block; min-width: 18px; padding: 1px 6px; margin-right: 4px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: var(--radius-xs); font: 600 11px/16px var(--font-mono); text-align: center; color: var(--ink-muted); background: var(--surface-sunken); }
 
 /* ---------- difficulty colours ---------- */

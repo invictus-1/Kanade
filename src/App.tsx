@@ -66,6 +66,15 @@ export default function App() {
     leaveTimer.current = window.setTimeout(() => setLeaving(null), EXIT_MS);
   }, [history]);
 
+  // The button that led here is gone with its screen. The keyboard goes to the new screen's title, so a screen
+  // reader says once where it is; what the screen itself has given the keyboard to keeps it.
+  const shown = useRef<HTMLDivElement>(null), was = useRef(screen);
+  useEffect(() => {
+    if (was.current === screen) return;
+    was.current = screen;
+    if (!shown.current?.contains(document.activeElement)) shown.current?.querySelector<HTMLElement>("h1, .song-title")?.focus({ preventScroll: true });
+  }, [screen]);
+
   const go = useCallback((to: Screen) => {
     // Going to a screen already in the history returns to it instead of stacking.
     const i = history.lastIndexOf(to);
@@ -499,7 +508,7 @@ export default function App() {
           {render(leaving.screen, false)}
         </div>
       ) : null}
-      <div key={screenKey.current} className={`screen enter-${dir}`}>
+      <div key={screenKey.current} ref={shown} className={`screen enter-${dir}`}>
         {render(screen, true)}
       </div>
 

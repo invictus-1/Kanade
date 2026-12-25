@@ -67,7 +67,7 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
       <div className="home-main">
         <div className="home-brand">
           <span className="home-mark" aria-hidden>奏</span>
-          <h1 className="home-name">Kanade</h1>
+          <h1 className="home-name" tabIndex={-1}>Kanade</h1>
           <p className="home-tagline">{t("Your MIDI library, played on a real grand piano.")}</p>
         </div>
         <nav ref={menu} className="home-menu" aria-label={t("Main menu")}>
@@ -80,7 +80,7 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
               onFocus={() => setSel(i)}
               onClick={it.run}
             >
-              <span className="home-item-label">{it.label}{it.dot ? <span className="upd-dot" role="img" aria-label={t("Update available")} /> : null}</span>
+              <span className="home-item-label">{it.label}{it.dot ? <span className="upd-dot" role="img" aria-label={t("Update available")} /> : null}</span>{" "}
               {it.hint ? <span className="home-item-hint">{it.hint}</span> : null}
             </button>
           ))}
@@ -91,9 +91,9 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
             <div className="home-recent-row">
               {recentSongs.map((s, i) => (
                 <button key={s.path} className="recent-card" style={{ animationDelay: 420 + i * 60 + "ms" }} onClick={() => onOpen(s.path)}>
-                  <span className="recent-title">{s.title}</span>
+                  <span className="recent-title">{s.title}</span>{" "}
                   <span className="recent-meta">
-                    <span className={`lvl lvl-${s.difficulty.level}`}>{LEVELS[s.difficulty.level]}</span>
+                    <span className={`lvl lvl-${s.difficulty.level}`}>{LEVELS[s.difficulty.level]}</span>{" "}
                     {s.subtitle ? <span className="recent-sub">{s.subtitle}</span> : null}
                   </span>
                 </button>
@@ -103,8 +103,8 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
         ) : null}
       </div>
       {isPhone ? null : <footer className="home-foot kd-muted">
-        <span><kbd>↑</kbd><kbd>↓</kbd> {t("choose||what the arrow keys do")}</span>
-        <span><kbd>{t("Enter||key")}</kbd> {t("open||what Enter does")}</span>
+        <span><kbd>↑</kbd><kbd>↓</kbd> {t("choose||what the arrow keys do")}</span>{" "}
+        <span><kbd>{t("Enter||key")}</kbd> {t("open||what Enter does")}</span>{" "}
         <span><kbd>Esc</kbd> {t("back||what Esc does")}</span>
       </footer>}
     </div>

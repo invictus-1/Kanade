@@ -48,6 +48,27 @@ check("the arrow keys take the keyboard along", await soon(() => js(`document.ac
 await key("ArrowUp");
 check("and back", await soon(() => js(`document.activeElement === ${lit} && ${lit} === document.querySelector(".home-item")`), 3000), await at());
 
+// Another screen: its title has the keyboard, without an outline. Side by side is a gap for the eye only, so words need a space too.
+const title = (name) => soon(() => js(`!document.querySelector(".is-leaving") && document.activeElement.matches("h1, .song-title") && getComputedStyle(document.activeElement).outlineStyle === "none" && document.activeElement.textContent === ${JSON.stringify(name)}`), 5000);
+const stuck = () => js(`[...document.querySelectorAll(".shell *")].filter((e) => /flex|grid/.test(getComputedStyle(e).display) && !e.closest("[aria-hidden], svg")).flatMap((e) => [...e.childNodes].filter((n, i, all) => {
+  const next = all[i + 1], words = (x) => x?.nodeType === 1 && x.matches("span, b") && !x.matches("[aria-hidden], .kd-num") && x.textContent.trim();
+  return words(n) && words(next); }).map((n) => n.textContent + "|" + n.nextSibling.textContent))`);
+const apart = async (where) => { const all = await stuck(); check("words stay apart: " + where, !all.length, all.join("; ")); };
+await apart("main menu");
+await js(`document.querySelectorAll(".home-item")[0].focus()`); await key("Enter");
+check("the library is said", await title("Library"), await at());
+await apart("where the songs are");
+await js(`document.querySelector(".suggest-row").click()`); await soon(() => js(`!!document.querySelector(".side-item")`)); await sleep(500); await apart("folders");
+await js(`document.querySelector(".side-item").click()`); await soon(() => js(`!!document.querySelector("[data-path]")`)); await js(`document.querySelector("[data-path]").click()`); await sleep(300);
+await apart("library");
+await js(`document.querySelector(".row-play").click()`);
+check("the player says its song", await soon(() => js(`document.activeElement.matches(".song-title[role=heading]")`), 8000), await at());
+await sleep(500); await apart("player");
+await js(`document.querySelector(".topbar .back").click()`); check("and back", await title("Library"), await at());
+await js(`document.querySelector(".lib-top .back").click()`); check("the main menu is said", await title("Kanade"), await at());
+await js(`[...document.querySelectorAll(".home-item")].find((b) => b.textContent.startsWith("Settings")).click()`); check("the settings are said", await title("Settings"), await at());
+for (let i = 0, n = await js(`document.querySelectorAll(".side-item").length`); i < n; i++) { await js(`document.querySelectorAll(".side-item")[${i}].click()`); await sleep(250); await apart("settings " + (i + 1)); }
+
 // "Remove?" belongs to the phone.
 await go("?phone", `document.querySelectorAll(".home-item").length > 1`);
 await js(`document.querySelector(".home-item").click()`);
