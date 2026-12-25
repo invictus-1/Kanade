@@ -67,6 +67,12 @@ body { margin: 0; font-family: var(--font-sans); font-size: 14px; line-height: 2
 .kd-seg-opt { position: relative; z-index: 1; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 6px 14px; border: 0; border-radius: 6px; background: none; color: var(--ink-muted); font: 600 13px/18px var(--font-sans); cursor: pointer; white-space: nowrap; transition: color var(--dur-quick) var(--ease-quick); }
 .kd-seg-opt:hover { color: var(--ink); }
 .kd-seg-opt.is-on { color: var(--ink); }
+/* Where there is little room the choices aren't equally wide: the marker takes the place of the chosen one itself. */
+@supports (anchor-scope: all) {
+  .kd-seg { anchor-scope: --seg-on; }
+  .kd-seg-opt.is-on { anchor-name: --seg-on; }
+  .kd-seg-ind { position-anchor: --seg-on; left: anchor(left); right: anchor(right); width: auto; transform: none; transition: left var(--dur-smooth) var(--ease-smooth), right var(--dur-smooth) var(--ease-smooth); }
+}
 .kd-seg-sm .kd-seg-opt { padding: 4px 10px; font-size: 12px; }
 .kd-seg-dot { width: 8px; height: 8px; border-radius: 50%; }
 .kd-dot-right { background: var(--note-right); }

@@ -15,9 +15,10 @@
   --font-sans: Manrope, "Segoe UI Variable Text", "Segoe UI", "Malgun Gothic", "Noto Sans CJK KR", sans-serif;
   --font-mono: "JetBrains Mono", "Malgun Gothic", "Noto Sans CJK KR", monospace;
 }
-/* These scripts have no slanted letters, and Korean breaks lines between words. */
+/* These scripts have no slanted letters, and Korean and Japanese break lines between words. */
 :is(:lang(zh), :lang(ja), :lang(ko)) .kd-hud-judge { font-style: normal; }
-:lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
+:lang(ko) { word-break: keep-all; overflow-wrap: break-word; }
+:lang(ja) { line-break: strict; word-break: auto-phrase; overflow-wrap: break-word; }
 
 .languages { display: flex; flex-wrap: wrap; gap: var(--space-2); max-width: 640px; }
 .language { height: 36px; padding: 0 14px; border: 1px solid var(--line); border-radius: var(--radius-pill); background: transparent; color: var(--ink-muted); font: 600 13px/18px var(--font-sans); white-space: nowrap; cursor: pointer; transition: border-color var(--dur-quick), color var(--dur-quick); }
