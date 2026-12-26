@@ -9,7 +9,7 @@ import { live, useLive, type Live } from "../live";
 import { fmtDuration, LEVELS, useStored, type ProgressMap, type Recent, type SongProgress } from "../store";
 import { buildTree, byName, type FolderNode } from "../tree";
 import type { Toast } from "../App";
-import { decimal, number, percent, t, td, tn } from "../words";
+import { decimal, number, percent, said, t, td, tn } from "../words";
 
 type Scope = { kind: "all" } | { kind: "recent" } | { kind: "fav" } | { kind: "folder"; root: string; folder: string };
 type Sort = "name" | "level" | "length" | "newest";
@@ -480,9 +480,9 @@ function crumbsFor(tree: FolderNode[], root: string, folder: string) {
 
 function SideItem({ icon, label, count, on, onClick }: { icon: "library" | "hourglass" | "heart" | "folder"; label: string; count?: number; on: boolean; onClick: () => void }) {
   return (
-    <button className={"side-item" + (on ? " is-on" : "")} onClick={onClick} aria-current={on || undefined}>
+    <button className={"side-item" + (on ? " is-on" : "")} onClick={onClick} aria-current={on || undefined} aria-label={said(label, count != null && number(count))}>
       <K.Icon name={icon} size={18} />
-      <span>{label}</span><i className="apart"> </i>
+      <span>{label}</span>
       {count != null ? <span className="side-count kd-mono">{number(count)}</span> : null}
     </button>
   );
@@ -503,9 +503,9 @@ function TreeNode({ node, depth, scope, searching, open, setOpen, onPick }: {
             <K.Icon name="chevron-right" size={14} />
           </button>
         ) : <span className="tree-twist" />}
-        <button className="tree-label" onClick={() => onPick(node.root, node.folder)} title={node.folder || node.root}>
+        <button className="tree-label" aria-label={said(node.name, number(node.count))} onClick={() => onPick(node.root, node.folder)} title={node.folder || node.root}>
           <K.Icon name="folder" size={16} />
-          <span>{node.name}</span><i className="apart"> </i>
+          <span>{node.name}</span>
           <span className="side-count kd-mono">{number(node.count)}</span>
         </button>
       </div>
@@ -524,14 +524,15 @@ function FolderTile({ node, stats, index, onOpen }: { node: FolderNode; stats: F
   // How the folder's songs spread across the five levels.
   const spread = stats.levels, duration = stats.duration;
   const max = Math.max(1, ...spread);
+  const songs = tn("{n} songs", node.count, { one: "{n} song" }), folders = node.children.length ? tn("{n} folders", node.children.length, { one: "{n} folder" }) : "";
   return (
-    <button className="folder-tile" style={{ animationDelay: Math.min(index, 12) * 30 + "ms" }} onClick={onOpen}>
+    <button className="folder-tile" aria-label={said(node.name, songs, folders)} style={{ animationDelay: Math.min(index, 12) * 30 + "ms" }} onClick={onOpen}>
       <span className="folder-icon"><K.Icon name="folder" size={22} /></span>
-      <span className="folder-name">{node.name}</span><i className="apart"> </i>
+      <span className="folder-name">{node.name}</span>
       <span className="folder-meta kd-muted">
-        {tn("{n} songs", node.count, { one: "{n} song" })}{duration ? ` · ${fmtDuration(duration)}` : ""}
-        {node.children.length ? ` · ${tn("{n} folders", node.children.length, { one: "{n} folder" })}` : ""}
-      </span><i className="apart"> </i>
+        {songs}{duration ? ` · ${fmtDuration(duration)}` : ""}
+        {folders ? ` · ${folders}` : ""}
+      </span>
       <span className="folder-spread" aria-label={t("Songs by level")}>
         {spread.map((n, i) => <i key={i} className={`lvl-bar lvl-${i + 1}`} style={{ height: 3 + (n / max) * 15 }} title={`${LEVELS[i + 1]}: ${n}`} />)}
       </span>
@@ -663,7 +664,7 @@ const SongRowItem = memo(function SongRowItem({ song, index, count, delay, short
       <div className="row-text">
         <div className="row-title">{listening ? <span className="eq" aria-label={t("Listening")}><i /><i /><i /></span> : null}{song.title}</div>
         <div className="row-sub">
-          {song.subtitle ? <span className="row-subtitle">{song.subtitle}</span> : null}<i className="apart"> </i>
+          {song.subtitle ? <span className="row-subtitle">{song.subtitle}</span> : null}
           {showFolder && song.folder ? <span className="row-folder">{song.folder.split("/").pop()}</span> : null}
         </div>
       </div>
@@ -829,13 +830,13 @@ function Progress({ progress: p }: { progress?: SongProgress }) {
   return (
     <div className={"progress" + (p.mastered ? " is-mastered" : "")}>
       <div className="progress-head">
-        <span className="kd-label">{t("Your progress")}</span><i className="apart"> </i>
+        <span className="kd-label">{t("Your progress")}</span>
         {p.mastered ? <span className="mastered"><K.Icon name="check" size={14} strokeWidth={3} /> {t("Mastered")}</span> : null}
       </div>
       <div className="progress-grid">
-        <div><b className="kd-mono">{p.bestAccuracy != null ? percent(p.bestAccuracy) : "–"}</b><i className="apart"> </i><span>{t("best accuracy")}</span></div>
-        <div><b className="kd-mono">{p.bestSpeed != null ? percent(p.bestSpeed) : "–"}</b><i className="apart"> </i><span>{t("fastest clean tempo")}</span></div>
-        <div><b className="kd-mono">{number(p.completions)}</b><i className="apart"> </i><span>{tn("times finished", p.completions, { one: "time finished" })}</span></div>
+        <div><b className="kd-mono">{p.bestAccuracy != null ? percent(p.bestAccuracy) : "–"}</b><span>{t("best accuracy")}</span></div>
+        <div><b className="kd-mono">{p.bestSpeed != null ? percent(p.bestSpeed) : "–"}</b><span>{t("fastest clean tempo")}</span></div>
+        <div><b className="kd-mono">{number(p.completions)}</b><span>{tn("times finished", p.completions, { one: "time finished" })}</span></div>
       </div>
       <div className="progress-foot kd-muted">{t("Practised {time}", { time: fmtDuration(p.seconds) })} · {tn("played {n} times", p.plays, { one: "played {n} time" })}</div>
     </div>
@@ -971,12 +972,12 @@ function Welcome({ suggestions, onAdd, onChoose }: { suggestions: FolderSuggesti
         <div className="welcome-suggest">
           <div className="kd-label">{t("Found on this PC")}</div>
           {suggestions.map((s, i) => (
-            <button key={s.path} className="suggest-row" style={{ animationDelay: 200 + i * 60 + "ms" }} onClick={() => onAdd([s.path])}>
+            <button key={s.path} className="suggest-row" aria-label={said(s.name, s.path, tn("{n} songs", s.songs, { one: "{n} song" }))} style={{ animationDelay: 200 + i * 60 + "ms" }} onClick={() => onAdd([s.path])}>
               <K.Icon name="folder" size={20} />
               <span className="suggest-text">
-                <span className="suggest-name">{s.name}</span><i className="apart"> </i>
+                <span className="suggest-name">{s.name}</span>
                 <span className="suggest-path kd-mono kd-muted">{s.path}</span>
-              </span><i className="apart"> </i>
+              </span>
               <span className="suggest-count">{tn("{n} songs", s.songs, { one: "{n} song" })}</span>
               <K.Icon name="plus" size={18} />
             </button>

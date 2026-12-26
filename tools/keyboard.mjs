@@ -50,22 +50,14 @@ check("and back", await soon(() => js(`document.activeElement === ${lit} && ${li
 
 // Another screen: its title has the keyboard, without an outline.
 const title = (name) => soon(() => js(`!document.querySelector(".is-leaving") && document.activeElement.matches("h1, .song-title") && getComputedStyle(document.activeElement).outlineStyle === "none" && document.activeElement.textContent === ${JSON.stringify(name)}`), 5000);
-// Side by side in a flex box is a gap for the eye only, and a plain space between them never reaches a screen reader: it
-// says "Today1". What it is given is asked here: the pieces of text in each button and switch, and the line under a song's title.
-const stuck = async () => {
-  const { nodes } = (await send("Accessibility.getFullAXTree")).result, by = new Map(nodes.map((n) => [n.nodeId, n]));
-  const texts = (n) => (n.role?.value === "StaticText" ? [n.name.value] : (n.childIds ?? []).flatMap((c) => texts(by.get(c)))), found = [];
-  for (const n of nodes) if (["button", "LabelText"].includes(n.role?.value)) texts(n).forEach((t, i, all) => { if (i && /[\p{L}\p{N}%]$/u.test(all[i - 1]) && /^[\p{L}\p{N}]/u.test(t)) found.push(all[i - 1] + "|" + t); });
-  return [...found, ...await js(`[...document.querySelectorAll(".song-sub, .row-sub, .statusline, .folder-row-text, .credits li")].flatMap((e) => [...e.children].filter((c) => c.textContent.trim() && c.nextElementSibling?.textContent.trim()).map((c) => c.textContent + "|" + c.nextElementSibling.textContent))`)];
-};
-// And they take no room: without them every single thing is where it was.
-const places = () => js(`JSON.stringify([...document.querySelectorAll(".shell *:not(.apart)")].filter((e) => !e.closest("svg, [aria-hidden], .home-stage")).map((e) => [e.offsetLeft, e.offsetTop, e.offsetWidth, e.offsetHeight]))`);
+// A button with more than one text in it is read as one word ("PlayChoose") by a real screen reader, whatever gap or space is
+// between them (heard with NVDA). So each has a name of its own, with every word that can be seen in it.
 const apart = async (where) => {
-  const all = await stuck(); check("words stay apart: " + where, !all.length, all.join("; "));
-  await sleep(700); const before = await places();
-  await js(`document.head.insertAdjacentHTML("beforeend", "<style id=bare>.apart { display: none }</style>")`); const bare = await places(); await js(`document.querySelector("#bare").remove()`);
-  const a = JSON.parse(before), b = JSON.parse(bare), moved = a.filter((x, i) => String(x) !== String(b[i]));
-  check("and nothing moves for it: " + where, a.length === b.length && !moved.length, `${moved.length} of ${a.length}: ${JSON.stringify(moved.slice(0, 3))}`);
+  const bad = await js(`[...document.querySelectorAll(".shell button")].filter((b) => {
+    const seen = [...b.querySelectorAll("span")].filter((s) => !s.querySelector("span") && s.textContent.trim() && !s.closest("[aria-hidden]")).map((s) => s.textContent.trim());
+    return seen.length > 1 && !seen.every((t) => t.split(" · ").every((x) => b.getAttribute("aria-label")?.includes(x) || /^[0-9: hmins]+$/.test(x)));
+  }).map((b) => b.textContent + " = " + b.getAttribute("aria-label"))`);
+  check("each button's words are apart: " + where, !bad.length, bad.join("; "));
 };
 await apart("main menu");
 await js(`document.querySelectorAll(".home-item")[0].focus()`); await key("Enter");

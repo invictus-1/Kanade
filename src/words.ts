@@ -86,6 +86,9 @@ export const tn = (key: string, n: number, { one, ...values }: { one: string } &
 /** A text that comes from somewhere else, such as the app's other half. */
 export const td = (text: string) => say(lang, text);
 
+/** The name of a button with more than one text in it. A screen reader reads those as one word ("PlayChoose"), whatever gap or space is between them. */
+export const said = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(", ");
+
 /** Tells the page (screen readers, the choice of typeface) and the app's other half. */
 export function wear() {
   document.documentElement.lang = lang;

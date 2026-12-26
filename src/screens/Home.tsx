@@ -4,7 +4,7 @@ import { preludeNotes, type Library, type SongNote } from "../engine";
 import { endsBefore, Highway, soundingKeys, type Scrub } from "../Highway";
 import { isPhone } from "../phone";
 import { LEVELS, type Recent } from "../store";
-import { decimal, t, tn } from "../words";
+import { decimal, said, t, tn } from "../words";
 
 interface Props {
   active: boolean;
@@ -74,13 +74,14 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
           {items.map((it, i) => (
             <button
               key={it.id}
+              aria-label={said(it.label, it.dot && t("Update available"), it.hint)}
               className={"home-item" + (i === sel ? " is-sel" : "") + (it.id === "quit" ? " is-quiet" : "")}
               style={{ animationDelay: 140 + i * 70 + "ms" }}
               onMouseEnter={() => setSel(i)}
               onFocus={() => setSel(i)}
               onClick={it.run}
             >
-              <span className="home-item-label">{it.label}{it.dot ? <span className="upd-dot" role="img" aria-label={t("Update available")} /> : null}</span><i className="apart"> </i>
+              <span className="home-item-label">{it.label}{it.dot ? <span className="upd-dot" role="img" aria-label={t("Update available")} /> : null}</span>
               {it.hint ? <span className="home-item-hint">{it.hint}</span> : null}
             </button>
           ))}
@@ -90,10 +91,10 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
             <div className="kd-label">{t("Recently played")}</div>
             <div className="home-recent-row">
               {recentSongs.map((s, i) => (
-                <button key={s.path} className="recent-card" style={{ animationDelay: 420 + i * 60 + "ms" }} onClick={() => onOpen(s.path)}>
-                  <span className="recent-title">{s.title}</span><i className="apart"> </i>
+                <button key={s.path} className="recent-card" aria-label={said(s.title, LEVELS[s.difficulty.level], s.subtitle)} style={{ animationDelay: 420 + i * 60 + "ms" }} onClick={() => onOpen(s.path)}>
+                  <span className="recent-title">{s.title}</span>
                   <span className="recent-meta">
-                    <span className={`lvl lvl-${s.difficulty.level}`}>{LEVELS[s.difficulty.level]}</span><i className="apart"> </i>
+                    <span className={`lvl lvl-${s.difficulty.level}`}>{LEVELS[s.difficulty.level]}</span>
                     {s.subtitle ? <span className="recent-sub">{s.subtitle}</span> : null}
                   </span>
                 </button>
@@ -103,8 +104,8 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
         ) : null}
       </div>
       {isPhone ? null : <footer className="home-foot kd-muted">
-        <span><kbd>↑</kbd><kbd>↓</kbd> {t("choose||what the arrow keys do")}</span><i className="apart"> </i>
-        <span><kbd>{t("Enter||key")}</kbd> {t("open||what Enter does")}</span><i className="apart"> </i>
+        <span><kbd>↑</kbd><kbd>↓</kbd> {t("choose||what the arrow keys do")}</span>
+        <span><kbd>{t("Enter||key")}</kbd> {t("open||what Enter does")}</span>
         <span><kbd>Esc</kbd> {t("back||what Esc does")}</span>
       </footer>}
     </div>

@@ -109,7 +109,7 @@
     var pct = (v - min) / (max - min) * 100;
     return h('label', { className: cx('kd-slider', p.className) },
       h('span', { className: 'kd-slider-head' },
-        h('span', { className: 'kd-slider-label' }, p.label), h('i', { className: 'apart' }, ' '),
+        h('span', { className: 'kd-slider-label' }, p.label),
         h('span', { className: 'kd-slider-value' }, p.format ? p.format(v) : (v + (p.unit || '')))),
       h('input', {
         type: 'range', min: min, max: max, step: step, value: v, style: { '--kd-fill': pct + '%' },
@@ -124,7 +124,7 @@
     var on = p.checked != null ? p.checked : st[0];
     return h('label', { className: cx('kd-toggle', p.disabled && 'is-disabled', p.className) },
       h('span', { className: 'kd-toggle-text' },
-        h('span', { className: 'kd-toggle-label' }, p.label), h('i', { className: 'apart' }, ' '),
+        h('span', { className: 'kd-toggle-label' }, p.label),
         p.description ? h('span', { className: 'kd-toggle-desc' }, p.description) : null),
       h('input', { type: 'checkbox', role: 'switch', checked: on, disabled: p.disabled, onChange: function (e) { if (p.checked == null) st[1](e.target.checked); if (p.onChange) p.onChange(e.target.checked); } }),
       h('span', { className: 'kd-toggle-track', 'aria-hidden': true }, h('span', { className: 'kd-toggle-thumb' })));
@@ -386,7 +386,7 @@
 
   /* ---------- ThemeCard ---------- */
   function ThemeCard(p) {
-    return h('button', { type: 'button', className: cx('kd-themecard', p.selected && 'is-selected', p.className), 'data-theme': p.theme, 'aria-pressed': !!p.selected, onClick: p.onClick },
+    return h('button', { type: 'button', className: cx('kd-themecard', p.selected && 'is-selected', p.className), 'data-theme': p.theme, 'aria-pressed': !!p.selected, 'aria-label': p.name + ', ' + p.description, onClick: p.onClick },
       h('span', { className: 'kd-themecard-stage', 'aria-hidden': true },
         h('span', { className: 'kd-tc-note is-right', style: { left: '22%', bottom: '38%', height: '34%' } }),
         h('span', { className: 'kd-tc-note is-left', style: { left: '44%', bottom: '30%', height: '46%' } }),
@@ -394,7 +394,7 @@
         h('span', { className: 'kd-tc-hit' }),
         h('span', { className: 'kd-tc-keys' })),
       h('span', { className: 'kd-themecard-meta' },
-        h('span', { className: 'kd-themecard-name' }, p.name), h('i', { className: 'apart' }, ' '),
+        h('span', { className: 'kd-themecard-name' }, p.name),
         h('span', { className: 'kd-themecard-desc' }, p.description)),
       p.selected ? h('span', { className: 'kd-themecard-check', 'aria-hidden': true }, h(Icon, { name: 'check', size: 14, strokeWidth: 2.25 })) : null);
   }
