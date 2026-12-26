@@ -11,7 +11,7 @@ import { KeyNames } from "../KeyNames";
 import { Confirm } from "./Library";
 import { ACCIDENTALS, NAME_STYLES, type Accidentals, type NameStyle } from "../noteNames";
 import { date, decimal, LANGUAGES, percent, said, systemLang, t, td, tn } from "../words";
-import { Rich } from "../rich";
+import { COMMA, Rich } from "../rich";
 
 const PREVIEW_MAP = layout(48, 72);
 
@@ -152,9 +152,9 @@ function LibrarySection({ settings, update, library, scanning, suggestions, onRe
               <div key={f} className="folder-row">
                 <K.Icon name={r?.missing ? "warn" : "folder"} size={20} />
                 <div className="folder-row-text">
-                  <span className="folder-row-name">{f.split(/[\\/]/).filter(Boolean).pop()}</span>
+                  <span className="folder-row-name">{f.split(/[\\/]/).filter(Boolean).pop()}</span>{COMMA}
                   <span className="kd-mono kd-muted folder-row-path">{f}</span>
-                </div>
+                </div>{COMMA}
                 <span className={"folder-row-count" + (r?.missing ? " warn" : "")}>{r ? (r.missing ? t("Not found") : tn("{n} songs", r.songs, { one: "{n} song" })) : "…"}</span>
                 <K.IconButton icon="x" label={t("Remove {folder}", { folder: f })} size="sm" onClick={() => update({ folders: settings.folders.filter((x) => x !== f) })} />
               </div>
@@ -202,7 +202,7 @@ function SoundSection({ settings, update, piano, audio, midi, onMidi }: Pick<Pro
         <div className={"midi-status" + (midi?.connected ? " is-on" : "")}>
           <span className="midi-dot" />
           <div className="folder-row-text">
-            <span className="folder-row-name">{midi?.connected ?? (midi?.enabled === false ? t("MIDI input is off") : t("No keyboard connected"))}</span>
+            <span className="folder-row-name">{midi?.connected ?? (midi?.enabled === false ? t("MIDI input is off") : t("No keyboard connected"))}</span>{COMMA}
             <span className="kd-muted midi-sub">{midi?.connected ? t("Connected · what you play sounds on the selected piano") : inputs.length ? tn("{n} MIDI devices found", inputs.length, { one: "{n} MIDI device found" }) : t("Looking for devices every two seconds")}</span>
           </div>
         </div>
@@ -564,7 +564,7 @@ function ProblemsSection() {
           <ul className="problems">
             {log.list.map((p, i) => (
               <li key={i} className="problem">
-                <div className="problem-head"><span className="problem-place">{td(p.place)}</span><span className="kd-muted set-note">{told(p.when)}{p.times > 1 ? ` · ${tn("{n} times", p.times, { one: "{n} time" })}` : ""}</span></div>
+                <div className="problem-head"><span className="problem-place">{td(p.place)}</span>{COMMA}<span className="kd-muted set-note">{told(p.when)}{p.times > 1 ? ` · ${tn("{n} times", p.times, { one: "{n} time" })}` : ""}</span></div>
                 <p>{td(p.what)}</p>
                 <p className="kd-muted">{td(p.fix)}</p>
                 <span className="kd-mono kd-muted problem-code">{t("code {n}", { n: p.code })}{p.detail ? ` · ${p.detail}` : ""} · {p.spot} · Kanade {p.version}</span>
@@ -622,9 +622,9 @@ function AboutSection({ piano }: { piano: PianoState }) {
       </div>
       <Group title={t("Credits")} intro={t("Kanade stands on generous open work.")}>
         <ul className="credits">
-          {piano.instruments.map((i) => <li key={i.id}><b>{i.name}</b><span className="kd-muted">{i.credit}</span></li>)}
-          <li><b>sfizz</b><span className="kd-muted">{t("SFZ sampler by the SFZTools team · BSD 2-Clause")}</span></li>
-          <li><b>Tauri, React, cpal, midly</b><span className="kd-muted">MIT / Apache 2.0</span></li>
+          {piano.instruments.map((i) => <li key={i.id}><b>{i.name}</b>{COMMA}<span className="kd-muted">{i.credit}</span></li>)}
+          <li><b>sfizz</b>{COMMA}<span className="kd-muted">{t("SFZ sampler by the SFZTools team · BSD 2-Clause")}</span></li>
+          <li><b>Tauri, React, cpal, midly</b>{COMMA}<span className="kd-muted">MIT / Apache 2.0</span></li>
         </ul>
       </Group>
       <Group title={t("Licence")} intro={isPhone

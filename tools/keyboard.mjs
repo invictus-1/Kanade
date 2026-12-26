@@ -37,6 +37,9 @@ const ring = () => js(`(() => { const s = getComputedStyle(document.activeElemen
 
 await send("Page.enable"); await send("Emulation.setFocusEmulationEnabled", { enabled: true });
 await go("", `document.querySelectorAll(".home-item").length > 1`);
+// One song that was practised, so that its page says how well.
+check("a song has progress", await js(`(async () => { const { engine } = await import("/src/engine.ts"); const songs = (await engine.scanLibrary((await engine.suggestFolders()).map((f) => f.path))).songs; localStorage.setItem("kanade.progress", JSON.stringify(Object.fromEntries(songs.map((s) => [s.path, { plays: 3, seconds: 300, lastAt: 1, completions: 2, bestAccuracy: 0.95, bestSpeed: 0.8, mastered: true }])))); return songs.length > 0; })()`));
+await go("", `document.querySelectorAll(".home-item").length > 1`);
 check("nothing is outlined before a key is pressed", !(await js(`!!document.querySelector(".home-item:focus-visible")`)));
 await shot("home-before.png");
 await key("Tab");
@@ -58,6 +61,31 @@ const apart = async (where) => {
     return seen.length > 1 && !seen.every((t) => t.split(" · ").every((x) => b.getAttribute("aria-label")?.includes(x) || /^[0-9: hmins]+$/.test(x)));
   }).map((b) => b.textContent + " = " + b.getAttribute("aria-label"))`);
   check("each button's words are apart: " + where, !bad.length, bad.join("; "));
+  await plain(where);
+};
+// The same for plain text: two pieces of text side by side in the browser's own tree, with neither a space nor a sign between them, are one word to
+// a screen reader ("Beginner120 BPM"). A piece that is only a space is dropped by NVDA, so it doesn't count.
+const plain = async (where) => {
+  const nodes = new Map((await send("Accessibility.getFullAXTree")).result.nodes.map((n) => [n.nodeId, n])), bad = [];
+  const inside = (n) => (n.childIds ?? []).map((c) => nodes.get(c)).filter(Boolean).flatMap((c) => (c.ignored ? inside(c) : [c]));
+  // <b> and the like have a place of their own in the tree, but stand in the same line unless the page draws them as blocks.
+  const inline = async (list) => { const out = []; for (const c of list) out.push(...(await flows(c) ? await inline(inside(c)) : [c])); return out; };
+  const flows = async (c) => {
+    if (!["generic", "strong", "emphasis", "code", "time"].includes(c.role?.value) || !c.backendDOMNodeId) return false;
+    const { object } = (await send("DOM.resolveNode", { backendNodeId: c.backendDOMNodeId })).result ?? {};
+    return !!object && (await send("Runtime.callFunctionOn", { objectId: object.objectId, returnByValue: true, functionDeclaration: "function () { return this.nodeType === 1 && getComputedStyle(this).display.startsWith('inline'); }" })).result.result.value;
+  };
+  for (const n of nodes.values()) {
+    if (n.ignored || n.role?.value === "button" || n.role?.value === "StaticText") continue;
+    let last = null;
+    for (const c of await inline(inside(n))) {
+      const text = c.role?.value === "StaticText" ? (c.name?.value ?? "") : null;
+      if (text != null && !text.trim()) continue;
+      if (text && last && /[\p{L}\p{N}%]$/u.test(last) && /^[\p{L}\p{N}]/u.test(text)) bad.push(last + "|" + text);
+      last = text;
+    }
+  }
+  check("no two texts are one word: " + where, !bad.length, [...new Set(bad)].join("; "));
 };
 await apart("main menu");
 await js(`document.querySelectorAll(".home-item")[0].focus()`); await key("Enter");

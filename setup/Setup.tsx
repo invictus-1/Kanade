@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { K } from "../src/ds";
 import { live, type Live } from "../src/live";
 import { THEMES } from "../src/store";
-import { percent, t as say, td, tn } from "../src/words";
-import { Rich } from "../src/rich";
+import { percent, said, t as say, td, tn } from "../src/words";
+import { COMMA, Rich } from "../src/rich";
 import Art from "./Art";
 import { api, fmtBytes, type Progress, type Room, type SetupInfo, type Suggestion } from "./api";
 
@@ -322,7 +322,7 @@ export default function Setup() {
             suggestions.map((s, i) => {
               const on = folders.includes(s.path);
               return (
-                <button key={s.path} type="button" role="checkbox" aria-checked={on} className={"folder" + (on ? " is-on" : "")} style={{ animationDelay: `${i * 60}ms` }}
+                <button key={s.path} type="button" role="checkbox" aria-checked={on} aria-label={said(s.name, s.path, s.songs >= 0 && tn("{n} songs", s.songs, { one: "{n} song" }))} className={"folder" + (on ? " is-on" : "")} style={{ animationDelay: `${i * 60}ms` }}
                   onClick={() => setFolders((f) => (on ? f.filter((x) => x !== s.path) : [...f, s.path]))}>
                   <span className="folder-check">{on && <K.Icon name="check" size={14} strokeWidth={2.5} />}</span>
                   <span className="folder-text">
@@ -380,7 +380,7 @@ export default function Setup() {
         <Bar shown={shown} />
         <div className="kd-inst-file">
           <span className="kd-mono kd-muted">{p?.file || " "}</span>
-          {files && !uninstalling && p && <span className="kd-mono">{say("{done} of {total}", { done: fmtBytes(p.done), total: fmtBytes(p.total) })}</span>}
+          {files && !uninstalling && p && COMMA}{files && !uninstalling && p && <span className="kd-mono">{say("{done} of {total}", { done: fmtBytes(p.done), total: fmtBytes(p.total) })}</span>}
         </div>
         <p className="kd-inst-note">
           {!uninstalling && files && rate > 0 ? <>{p!.phase === "download" ? say("Downloading at {size}/s", { size: fmtBytes(rate) }) : say("{size}/s", { size: fmtBytes(rate) })} · {fmtEta((p!.total - p!.done) / rate)}</> : " "}

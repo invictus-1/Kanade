@@ -101,6 +101,9 @@
       }));
   }
 
+  /* Between two texts side by side, for a screen reader alone: it reads them as one word else. */
+  var COMMA = h('i', { className: 'kd-unseen' }, ', ');
+
   /* ---------- Slider ---------- */
   function Slider(p) {
     var min = p.min != null ? p.min : 0, max = p.max != null ? p.max : 100, step = p.step || 1;
@@ -109,7 +112,7 @@
     var pct = (v - min) / (max - min) * 100;
     return h('label', { className: cx('kd-slider', p.className) },
       h('span', { className: 'kd-slider-head' },
-        h('span', { className: 'kd-slider-label' }, p.label),
+        h('span', { className: 'kd-slider-label' }, p.label), COMMA,
         h('span', { className: 'kd-slider-value' }, p.format ? p.format(v) : (v + (p.unit || '')))),
       h('input', {
         type: 'range', min: min, max: max, step: step, value: v, style: { '--kd-fill': pct + '%' },
@@ -125,7 +128,7 @@
     return h('label', { className: cx('kd-toggle', p.disabled && 'is-disabled', p.className) },
       h('span', { className: 'kd-toggle-text' },
         h('span', { className: 'kd-toggle-label' }, p.label),
-        p.description ? h('span', { className: 'kd-toggle-desc' }, p.description) : null),
+        p.description ? COMMA : null, p.description ? h('span', { className: 'kd-toggle-desc' }, p.description) : null),
       h('input', { type: 'checkbox', role: 'switch', checked: on, disabled: p.disabled, onChange: function (e) { if (p.checked == null) st[1](e.target.checked); if (p.onChange) p.onChange(e.target.checked); } }),
       h('span', { className: 'kd-toggle-track', 'aria-hidden': true }, h('span', { className: 'kd-toggle-thumb' })));
   }

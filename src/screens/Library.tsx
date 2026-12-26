@@ -9,6 +9,7 @@ import { live, useLive, type Live } from "../live";
 import { fmtDuration, LEVELS, useStored, type ProgressMap, type Recent, type SongProgress } from "../store";
 import { buildTree, byName, type FolderNode } from "../tree";
 import type { Toast } from "../App";
+import { COMMA } from "../rich";
 import { decimal, number, percent, said, t, td, tn } from "../words";
 
 type Scope = { kind: "all" } | { kind: "recent" } | { kind: "fav" } | { kind: "folder"; root: string; folder: string };
@@ -664,7 +665,7 @@ const SongRowItem = memo(function SongRowItem({ song, index, count, delay, short
       <div className="row-text">
         <div className="row-title">{listening ? <span className="eq" aria-label={t("Listening")}><i /><i /><i /></span> : null}{song.title}</div>
         <div className="row-sub">
-          {song.subtitle ? <span className="row-subtitle">{song.subtitle}</span> : null}
+          {song.subtitle ? <span className="row-subtitle">{song.subtitle}</span> : null}{song.subtitle && showFolder && song.folder ? COMMA : null}
           {showFolder && song.folder ? <span className="row-folder">{song.folder.split("/").pop()}</span> : null}
         </div>
       </div>
@@ -831,12 +832,12 @@ function Progress({ progress: p }: { progress?: SongProgress }) {
     <div className={"progress" + (p.mastered ? " is-mastered" : "")}>
       <div className="progress-head">
         <span className="kd-label">{t("Your progress")}</span>
-        {p.mastered ? <span className="mastered"><K.Icon name="check" size={14} strokeWidth={3} /> {t("Mastered")}</span> : null}
+        {p.mastered ? COMMA : null}{p.mastered ? <span className="mastered"><K.Icon name="check" size={14} strokeWidth={3} /> {t("Mastered")}</span> : null}
       </div>
       <div className="progress-grid">
-        <div><b className="kd-mono">{p.bestAccuracy != null ? percent(p.bestAccuracy) : "–"}</b><span>{t("best accuracy")}</span></div>
-        <div><b className="kd-mono">{p.bestSpeed != null ? percent(p.bestSpeed) : "–"}</b><span>{t("fastest clean tempo")}</span></div>
-        <div><b className="kd-mono">{number(p.completions)}</b><span>{tn("times finished", p.completions, { one: "time finished" })}</span></div>
+        <div><b className="kd-mono">{p.bestAccuracy != null ? percent(p.bestAccuracy) : "–"}</b>{COMMA}<span>{t("best accuracy")}</span></div>
+        <div><b className="kd-mono">{p.bestSpeed != null ? percent(p.bestSpeed) : "–"}</b>{COMMA}<span>{t("fastest clean tempo")}</span></div>
+        <div><b className="kd-mono">{number(p.completions)}</b>{COMMA}<span>{tn("times finished", p.completions, { one: "time finished" })}</span></div>
       </div>
       <div className="progress-foot kd-muted">{t("Practised {time}", { time: fmtDuration(p.seconds) })} · {tn("played {n} times", p.plays, { one: "played {n} time" })}</div>
     </div>

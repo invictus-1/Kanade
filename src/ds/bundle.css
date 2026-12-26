@@ -350,6 +350,9 @@ body { margin: 0; font-family: var(--font-sans); font-size: 14px; line-height: 2
 .kd-toast-msg { font: 500 13px/18px var(--font-sans); color: var(--ink-muted); }
 .kd-toast .kd-btn-ghost { color: var(--gold-ink); }
 
+/* For a screen reader alone. It takes no room, also not a gap's. */
+.kd-unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: pre; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; }
   .kd-fx { display: none; }

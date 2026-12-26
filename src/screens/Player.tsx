@@ -9,6 +9,7 @@ import { live, useLive, type Live } from "../live";
 import type { NameOptions } from "../noteNames";
 import { NoteNameOptions } from "../NoteNameOptions";
 import { bridge, isPhone } from "../phone";
+import { COMMA } from "../rich";
 import { choose, jump, NO_RUN, pressPlay, withRun, type Run } from "../run";
 import { LEVELS, type Hands, type Intensity, type KeyEffect, type Settings, type SongProgress } from "../store";
 import { stayAwake } from "../quiet";
@@ -557,8 +558,8 @@ export function Player({ active, song, startAt, speed, onSpeed, loop, onLoop, ru
         <div className="topbar-song">
           <div className="song-title" role="heading" aria-level={1} tabIndex={-1}>{song.title}</div>
           <div className="song-sub kd-muted">
-            {song.subtitle ? <span className="song-subtitle">{song.subtitle}</span> : null}
-            <span className={`lvl lvl-${d.level}`}>{LEVELS[d.level]}</span>
+            {song.subtitle ? <><span className="song-subtitle">{song.subtitle}</span>{COMMA}</> : null}
+            <span className={`lvl lvl-${d.level}`}>{LEVELS[d.level]}</span>{COMMA}
             <span>{say("{n} BPM", { n: Math.round(song.bpm * speed) })} · {tn("{n} notes", song.noteCount, { one: "{n} note" })} · {fmtTime(song.duration)}</span>
           </div>
         </div>
@@ -765,12 +766,12 @@ function StatusLine({ lv, audio, midiDevice, credit }: { lv: PlayerLive; audio: 
     <div className="statusline kd-mono kd-muted">
       {audio?.available ? (
         <>
-          <span>{audio.device}</span>
-          <span>{say("{n} kHz", { n: decimal(audio.sampleRate / 1000) })}</span>
-          {latencyMs != null ? <span className={latencyMs < 12 ? "kd-good" : latencyMs > 25 ? "warn" : ""}>{say("{ms} ms buffer", { ms: decimal(latencyMs) })}</span> : null}
-          <span>{tn("{n} voices", voices, { one: "{n} voice" })}</span>
+          <span>{audio.device}</span>{COMMA}
+          <span>{say("{n} kHz", { n: decimal(audio.sampleRate / 1000) })}</span>{COMMA}
+          {latencyMs != null ? <><span className={latencyMs < 12 ? "kd-good" : latencyMs > 25 ? "warn" : ""}>{say("{ms} ms buffer", { ms: decimal(latencyMs) })}</span>{COMMA}</> : null}
+          <span>{tn("{n} voices", voices, { one: "{n} voice" })}</span>{COMMA}
           <span className={midiDevice ? "kd-good" : ""}>{midiDevice ? `MIDI: ${midiDevice}` : say("No MIDI keyboard")}</span>
-          {credit ? <span className="credit">{credit}</span> : null}
+          {credit ? <>{COMMA}<span className="credit">{credit}</span></> : null}
         </>
       ) : (
         <span className="warn">{audio?.error ? say("Audio output unavailable: {error}", { error: td(audio.error) }) : say("Audio output unavailable")}</span>

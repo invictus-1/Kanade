@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { COMMA } from "../rich";
 import { K } from "../ds";
 import { preludeNotes, type Library, type SongNote } from "../engine";
 import { endsBefore, Highway, soundingKeys, type Scrub } from "../Highway";
@@ -104,9 +105,9 @@ export function Home({ active, library, folders, recents, lastSong, hasSong, onP
         ) : null}
       </div>
       {isPhone ? null : <footer className="home-foot kd-muted">
-        <span><kbd>↑</kbd><kbd>↓</kbd> {t("choose||what the arrow keys do")}</span>
-        <span><kbd>{t("Enter||key")}</kbd> {t("open||what Enter does")}</span>
-        <span><kbd>Esc</kbd> {t("back||what Esc does")}</span>
+        <span><kbd>↑</kbd><kbd>↓</kbd>{COMMA} {t("choose||what the arrow keys do")}</span>{COMMA}
+        <span><kbd>{t("Enter||key")}</kbd>{COMMA} {t("open||what Enter does")}</span>{COMMA}
+        <span><kbd>Esc</kbd>{COMMA} {t("back||what Esc does")}</span>
       </footer>}
     </div>
   );
